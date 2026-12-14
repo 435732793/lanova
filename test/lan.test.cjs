@@ -1,0 +1,134 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { randomBytes } = require('node:crypto');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { LanService } = require('../src/service.cjs');
+const { request } = require('../src/transport.cjs');
+const { interfaces, fileNameOf } = require('../src/protocol.cjs');
+
+const root = () => fs.mkdtemp(path.join(os.tmpdir(), 'xinglian-test-'));
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function makePeer(directory, name, options) {
+  const peer = new LanService({ dataDir: path.join(directory, name), downloadDir: path.join(directory, `${name}-downloads`), port: 0, deviceName: name, ...options });
+  await peer.start();
+  return peer;
+}
+
+test('discovers peers using the production UDP discovery path', async t => {
+  if (interfaces().length === 0) return t.skip('No LAN interface');
+  const directory = await root();
+  let mac;
+  let win;
+  t.after(async () => {
+    await Promise.all([mac?.stop(), win?.stop()]);
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const discoveryPort = 49000 + (process.pid % 1000);
+  mac = await makePeer(directory, '设备甲', { discoveryPort });
+  win = await makePeer(directory, '设备乙', { discoveryPort });
+  for (let index = 0; index < 40 && (!mac.online(win.id) || !win.online(mac.id)); index += 1) {
+    mac.discovery.announce(true);
+    win.discovery.announce(true);
+    await wait(150);
+  }
+  assert.equal(mac.snapshot().peers.find(peer => peer.id === win.id)?.online, true);
+  assert.equal(win.snapshot().peers.find(peer => peer.id === mac.id)?.online, true);
+});
+
+test('manual connection, two-way messages, save collision, declining, retry and persistence', async t => {
+  const directory = await root();
+  let mac;
+  let win;
+  t.after(async () => {
+    await Promise.all([mac?.stop(), win?.stop()]);
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const options = { host: '127.0.0.1', discovery: false };
+  mac = await makePeer(directory, 'Mac', options);
+  win = await makePeer(directory, 'Windows', options);
+  const winId = win.id;
+  await assert.rejects(request(mac.identity, { id: 'a'.repeat(64), ip: '127.0.0.1', port: win.port }, '/connect', mac.profile()), /身份/);
+  assert.equal(win.snapshot().peers.length, 0);
+  assert.equal(await mac.add(`127.0.0.1:${win.port}`), winId);
+  assert.equal(win.snapshot().peers[0].id, mac.id);
+  await Promise.all([mac.sendText(winId, '你好，世界！\n👋'), win.sendText(mac.id, '收到')]);
+  assert.equal(win.thread(mac.id).find(item => item.direction === 'in').text, '你好，世界！\n👋');
+  assert.equal(mac.thread(winId).find(item => item.direction === 'in').text, '收到');
+
+  const source = path.join(directory, '会议纪要 📎.bin');
+  const contents = randomBytes(8 * 1024 * 1024);
+  await fs.writeFile(source, contents);
+  const downloads = win.data.settings.downloadDir;
+  await fs.mkdir(downloads);
+  await fs.writeFile(path.join(downloads, path.basename(source)), '已有文件');
+  await mac.offerFiles(winId, [source]);
+  const file = win.thread(mac.id).at(-1);
+  assert.equal(file.status, 'offered');
+  assert.equal((await fs.readdir(downloads)).length, 1);
+  await win.accept(mac.id, file.id);
+  assert.equal(file.status, 'complete');
+  assert.equal(mac.find(winId, file.id).status, 'complete');
+  assert.deepEqual(await fs.readFile(file.savedPath), contents);
+  assert.equal(await fs.readFile(path.join(downloads, path.basename(source)), 'utf8'), '已有文件');
+  assert.equal(path.basename(file.savedPath), '会议纪要 📎 (1).bin');
+
+  const emptyFile = path.join(directory, 'empty.txt');
+  await fs.writeFile(emptyFile, '');
+  await mac.offerFiles(winId, [emptyFile, emptyFile]);
+  const [empty, declined] = win.thread(mac.id).slice(-2);
+  await win.accept(mac.id, empty.id);
+  assert.equal((await fs.stat(empty.savedPath)).size, 0);
+  await win.decline(mac.id, declined.id);
+  assert.equal(mac.find(winId, declined.id).status, 'declined');
+
+  await win.stop();
+  await mac.sendText(winId, '重连后发送');
+  const failed = mac.thread(winId).at(-1);
+  assert.equal(failed.status, 'failed');
+  win = await makePeer(directory, 'Windows', options);
+  assert.equal(win.id, winId);
+  assert.equal(win.find(mac.id, file.id).savedPath, file.savedPath);
+  await mac.add(`127.0.0.1:${win.port}`);
+  await mac.retry(winId, failed.id);
+  assert.equal(failed.status, 'sent');
+  assert.equal(win.thread(mac.id).filter(item => item.id === failed.id).length, 1);
+  assert.equal(fileNameOf('../CON.txt'), '.._CON.txt');
+  assert.equal(fileNameOf('CON.txt'), '_CON.txt');
+});
+
+test('clipboard images survive a restart and copied originals remain untouched', async t => {
+  const directory = await root();
+  const options = { host: '127.0.0.1', discovery: false };
+  let sender = await makePeer(directory, 'sender', options);
+  const receiver = await makePeer(directory, 'receiver', options);
+  t.after(async () => {
+    await Promise.all([sender.stop(), receiver.stop()]);
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  await sender.add(`127.0.0.1:${receiver.port}`);
+  const original = path.join(directory, '原件.txt');
+  const image = randomBytes(4096);
+  await fs.writeFile(original, '原件保留');
+  await sender.sendClipboard(receiver.id, '说明文字', [
+    { name: '截图.png', data: image }, { path: original },
+  ]);
+  const [text, screenshot, copied] = sender.thread(receiver.id);
+  for (let attempt = 0; attempt < 100 && copied.status === 'sending'; attempt += 1) await wait(20);
+  assert.equal(copied.status, 'offered');
+  assert.equal(receiver.find(sender.id, text.id).text, '说明文字');
+  assert.equal(receiver.find(sender.id, screenshot.id).name, '截图.png');
+  const stored = screenshot.source;
+
+  await sender.stop();
+  sender = await makePeer(directory, 'sender', options);
+  await receiver.add(`127.0.0.1:${sender.port}`);
+  await receiver.accept(sender.id, screenshot.id);
+  assert.deepEqual(await fs.readFile(receiver.find(sender.id, screenshot.id).savedPath), image);
+  await assert.rejects(fs.stat(stored), { code: 'ENOENT' });
+  await receiver.decline(sender.id, copied.id);
+  assert.equal(await fs.readFile(original, 'utf8'), '原件保留');
+});

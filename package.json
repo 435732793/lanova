@@ -1,0 +1,64 @@
+{
+  "name": "xinglian",
+  "productName": "星联",
+  "version": "1.0.0",
+  "description": "星联 · 本地互联，自由传输。",
+  "author": "星联",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/435732793/lanova.git"
+  },
+  "private": true,
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "dist:mac": "electron-builder --mac dmg --arm64 --x64",
+    "dist:win": "electron-builder --win nsis --x64 --arm64"
+  },
+  "dependencies": {
+    "node-forge": "1.4.0"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "local.xinglian.desktop",
+    "artifactName": "Xinglian-${version}-${os}-${arch}.${ext}",
+    "files": ["src/**/*", "assets/icon.png", "package.json"],
+    "directories": { "output": "release" },
+    "afterAllArtifactBuild": "scripts/finalize-release.cjs",
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "extendInfo": { "NSLocalNetworkUsageDescription": "星联需要访问局域网来发现设备、收发消息和文件。" }
+    },
+    "dmg": {
+      "icon": "assets/icon.icns",
+      "background": "assets/dmg-background.png",
+      "writeUpdateInfo": false,
+      "iconSize": 96,
+      "contents": [
+        { "x": 135, "y": 217, "type": "file" },
+        { "x": 405, "y": 217, "type": "link", "path": "/Applications" }
+      ]
+    },
+    "win": { "icon": "assets/icon.ico", "signExecutable": false },
+    "nsis": {
+      "artifactName": "Xinglian-${version}-windows-setup.${ext}",
+      "oneClick": false,
+      "differentialPackage": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeader": "assets/windows-installer-header.bmp",
+      "installerSidebar": "assets/windows-installer-sidebar.bmp",
+      "installerLanguages": ["zh_CN", "en_US"]
+    }
+  }
+}

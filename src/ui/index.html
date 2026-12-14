@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>星联</title>
+  <link rel="icon" type="image/png" href="../../assets/icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="titlebar" id="titlebar">
+    <div class="wordmark">星联<span></span><small>Connect Locally. Share Freely.</small></div>
+    <div class="title-end" id="title-end"></div>
+  </header>
+  <div class="layout">
+    <nav class="rail" aria-label="主导航">
+      <button class="brand-button" data-action="home" title="返回首页" aria-label="星联首页"><img src="../../assets/icon.png" alt="" width="44" height="44"></button>
+      <div class="rail-line"></div>
+      <button class="nav-button" data-nav="chat" data-action="chat" aria-label="消息"><i data-icon="chat"></i><span>消息</span></button>
+      <button class="nav-button" data-nav="transfers" data-action="transfers" aria-label="传输"><i data-icon="transfer"></i><span>传输</span></button>
+      <button class="nav-button" data-nav="topology" data-action="topology" aria-label="网络拓扑"><i data-icon="network"></i><span>拓扑</span></button>
+      <button class="nav-button gear" data-nav="settings" data-action="settings" aria-label="设置"><i data-icon="settings"></i><span>设置</span></button>
+    </nav>
+    <aside class="sidebar" aria-label="局域网设备">
+      <div class="side-head">
+        <div class="side-title"><h1>局域网设备</h1><button class="icon-button add-button" data-action="add" title="通过 IP 添加设备" aria-label="通过 IP 添加设备"><i data-icon="plus"></i></button></div>
+        <label class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="搜索设备" aria-label="搜索设备" autocomplete="off"><kbd>Ctrl K</kbd></label>
+      </div>
+      <div id="peers" class="peers"></div>
+      <button class="self-card" id="self" data-action="settings" title="设备设置"></button>
+    </aside>
+    <main class="workspace" id="workspace" aria-label="工作区"></main>
+  </div>
+  <div class="toast-stack" id="toasts" role="status" aria-live="polite"></div>
+  <dialog id="add-dialog" class="modal">
+    <form id="add-form" method="dialog">
+      <div class="modal-head"><span class="modal-icon"><i data-icon="network"></i></span><button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭"><i data-icon="close"></i></button></div>
+      <h2>通过 IP 添加设备</h2>
+      <p>在对方的星联中复制连接地址，并输入到下方。</p>
+      <label class="field" for="address">对方的连接地址</label>
+      <input class="text-field mono" id="address" autocomplete="off" placeholder="192.168.1.20:45832" required maxlength="24" autofocus>
+      <p class="form-error" id="add-error" role="alert" hidden></p>
+      <div class="modal-actions"><button type="button" class="button secondary" data-action="close-dialog">取消</button><button class="button primary" id="connect" type="submit">连接设备</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
