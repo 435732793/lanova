@@ -44,6 +44,19 @@ npm start
 
 单独打包可运行 `npm run dist:mac -- --publish never` 或 `npm run dist:win -- --publish never`。打包成功后会清理对应平台的旧安装包及构建中间产物。品牌素材位于 `assets/`，可在安装了 ImageMagick 和 Node.js 的 macOS 上运行 `./scripts/generate-brand-assets.sh` 重新生成。
 
+### 创建 GitHub Release
+
+在从 GitHub 克隆的目录中构建安装包。安装 [GitHub CLI](https://cli.github.com/)，运行 `gh auth login`，再从对应源码提交创建并推送版本标签。下方以 `package.json` 中的 `1.0.0` 为例，Windows 上可使用 Git Bash。
+
+```sh
+bash release.sh --dry-run
+git tag v1.0.0
+git push origin refs/tags/v1.0.0
+bash release.sh
+```
+
+`--dry-run` 在本地检查安装包并列出待上传文件。脚本默认需要两个 macOS DMG 和一个 Windows EXE。只准备了一个平台时，在命令末尾加 `mac` 或 `win`。上传后可在 GitHub Releases 核对草稿并正式发布。
+
 ## 网络与数据
 
 - 应用通过 IPv4 UDP `45832` 在局域网内发现设备，公告中包含设备名称与证书指纹。
@@ -57,4 +70,4 @@ npm start
 
 ## 许可证
 
-本项目采用 [MIT 许可证](LICENSE)。
+本项目采用 [MIT 许可证](LICENSE)
