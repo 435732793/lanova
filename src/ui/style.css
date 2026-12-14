@@ -160,7 +160,10 @@ kbd { flex: none; font: 10px var(--mono); background: #fff; padding: 3px 4px; bo
 .message-row.out { justify-content: flex-end; }
 .message-content { min-width: 0; max-width: min(82%, 560px); display: flex; flex-direction: column; align-items: flex-start; }
 .message-row.out .message-content { align-items: flex-end; }
-.bubble { border: 1px solid var(--line); background: #fff; border-radius: 3px 12px 12px 12px; padding: 10px 13px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; user-select: text; }
+.bubble { max-width: 100%; border: 1px solid var(--line); background: #fff; border-radius: 3px 12px 12px 12px; padding: 10px 13px 5px; }
+.bubble-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; user-select: text; }
+.copy-message { width: 26px; height: 26px; margin: 3px 0 0 auto; }
+.copy-message svg { width: 14px; height: 14px; }
 .message-row.out .bubble { background: #def3e5; border-color: #d1eadb; border-radius: 12px 3px 12px 12px; }
 .message-time { display: flex; gap: 5px; align-items: center; margin-top: 4px; font-size: 10px; color: var(--muted); min-height: 15px; }
 .message-time svg { width: 13px; height: 13px; color: #388e71; }
@@ -192,6 +195,7 @@ kbd { flex: none; font: 10px var(--mono); background: #fff; padding: 3px 4px; bo
 .file-status { flex: none; font-size: 10px; color: #526f64; }
 .file-status.complete { color: var(--green); }
 .file-actions { display: flex; gap: 6px; padding-top: 9px; }
+.file-actions .copy-message { align-self: center; margin-top: 0; }
 .file-error { padding-top: 8px; color: #a03e32; font-size: 11px; overflow-wrap: anywhere; }
 .file-progress { margin-top: 9px; display: flex; align-items: center; gap: 9px; white-space: nowrap; color: var(--sub); font: 11px var(--mono); }
 .file-progress progress { height: 8px; min-width: 0; flex: 1; accent-color: var(--green); }

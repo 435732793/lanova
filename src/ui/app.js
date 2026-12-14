@@ -179,12 +179,17 @@ function statusOf(item) {
   return { sending: '正在发送', sent: '已送达', offered: item.direction === 'in' ? '待接收' : '等待对方接收', downloading: '正在接收', complete: '已完成', declined: item.direction === 'in' ? '已拒绝' : '对方已拒绝', failed: item.direction === 'in' ? '接收失败' : '发送失败' }[item.status] || '';
 }
 
+function copyMessageButton(peerId, id) {
+  return `<button class="icon-button copy-message" type="button" data-action="copy-message" data-peer="${safe(peerId)}" data-item="${safe(id)}" title="复制整条消息" aria-label="复制整条消息">${icon('copy')}</button>`;
+}
+
 function fileControls(peerId, item) {
   const data = `data-peer="${peerId}" data-item="${item.id}"`;
+  const copy = item.textAttachment && (item.direction === 'out' || item.saved) ? copyMessageButton(peerId, item.id) : '';
   if (item.direction === 'in' && item.status === 'offered') return `<div class="file-actions"><button class="button primary small" data-action="accept" ${data}>${icon('download')}接收</button><button class="button secondary small" data-action="save-as" ${data}>另存为</button><button class="link-button" data-action="decline" ${data}>拒绝</button></div>`;
-  if (item.status === 'failed') return `<div class="file-actions"><button class="button secondary small" data-action="retry" ${data}>重试</button>${item.direction === 'in' ? `<button class="button secondary small" data-action="save-as" ${data}>另存为</button><button class="link-button" data-action="decline" ${data}>拒绝</button>` : ''}</div>`;
-  if (item.saved) return `<div class="file-actions"><button class="button secondary small" data-action="reveal" ${data}>${icon('folder')}显示文件</button></div>`;
-  return '';
+  if (item.status === 'failed') return `<div class="file-actions"><button class="button secondary small" data-action="retry" ${data}>重试</button>${item.direction === 'in' ? `<button class="button secondary small" data-action="save-as" ${data}>另存为</button><button class="link-button" data-action="decline" ${data}>拒绝</button>` : ''}${copy}</div>`;
+  if (item.saved) return `<div class="file-actions"><button class="button secondary small" data-action="reveal" ${data}>${icon('folder')}显示文件</button>${copy}</div>`;
+  return copy ? `<div class="file-actions">${copy}</div>` : '';
 }
 
 function fileCard(peerId, item, extra = '') {
@@ -225,19 +230,10 @@ async function submitDraft(id) {
   if ($('send').disabled) return;
   const peer = findDevice(id);
   if (!peer?.online) return;
-  const text = draft.text;
-  if (!draft.files.length) {
-    draft.text = '';
-    $('message').value = '';
-    updateComposer(id);
-    await act(() => api.send(peer.id, text));
-    return;
-  }
-
   draft.sending = true;
   updateComposer(id);
   try {
-    await api.sendClipboard(peer.id, text, draft.files.map(attachment => attachment.file));
+    await api.sendClipboard(peer.id, draft.text, draft.files.map(attachment => attachment.file));
     for (const { preview } of draft.files) if (preview) URL.revokeObjectURL(preview);
     draft.files = [];
     draft.text = '';
@@ -254,7 +250,7 @@ function showThread(peer) {
   if (viewKey !== `thread-${selected}`) {
     viewKey = `thread-${selected}`;
     update(workspace, `<header class="thread-head" id="thread-head"></header><div id="messages" class="messages" role="log" aria-label="聊天记录"></div>
-      <div class="composer-wrap"><form id="compose" class="composer"><ul id="draft-files" class="draft-files" aria-label="待发送附件" hidden></ul><textarea id="message" aria-label="输入消息" maxlength="8000" rows="2" placeholder="输入消息，或粘贴截图和文件…"></textarea>
+      <div class="composer-wrap"><form id="compose" class="composer"><ul id="draft-files" class="draft-files" aria-label="待发送附件" hidden></ul><textarea id="message" aria-label="输入消息" rows="2" placeholder="输入消息，或粘贴截图和文件…"></textarea>
         <div class="composer-actions"><button type="button" class="icon-button attach" data-action="attach" title="发送文件" aria-label="发送文件">${icon('attachment')}</button><span class="compose-hint" id="compose-hint"></span><button id="send" class="button primary send" type="submit">发送${icon('send')}</button></div>
       </form><div class="drop-indicator" aria-hidden="true">${icon('download')}松开即可发送文件</div></div>`);
     $('message').value = draftFor(selected).text;
@@ -268,7 +264,11 @@ function showThread(peer) {
     const day = date.format(item.at);
     const divider = day !== previous ? `<div class="date-divider">${safe(day)}</div>` : '';
     previous = day;
-    return `${divider}<div class="message-row ${item.direction}" data-owner="${owner}" data-message="${safe(item.id)}"><div class="message-content">${item.type === 'file' ? fileCard(owner, item) : `<div class="bubble">${safe(item.text)}</div>`}
+    const content = item.type === 'file' ? fileCard(owner, item) : `<div class="bubble">
+      <div class="bubble-text">${safe(item.text)}</div>
+      ${copyMessageButton(owner, item.id)}
+    </div>`;
+    return `${divider}<div class="message-row ${item.direction}" data-owner="${safe(owner)}" data-message="${safe(item.id)}"><div class="message-content">${content}
       <div class="message-time"><span>${time.format(item.at)}</span>${item.direction === 'out' && item.type === 'text' ? `<span class="${item.status}">${item.status === 'sent' ? icon('check') : statusOf(item)}</span>` : ''}${item.error && item.type === 'text' ? `<button class="link-button" data-action="retry" data-peer="${owner}" data-item="${item.id}" title="${safe(item.error)}">重试</button>` : ''}</div></div></div>`;
   });
   update(messages, items.length ? items.join('') : `<div class="thread-empty"><span>${icon('chat')}</span><h3>和 ${safe(peer.name)} 开始聊天</h3><p>输入消息，或将文件拖放到下方。</p></div>`);
@@ -415,6 +415,10 @@ const actions = {
     setTimeout(() => { refreshing = false; render(); }, 900);
   },
   copy: node => act(async () => { await api.copy(node.dataset.address); notice('已复制连接地址'); }),
+  'copy-message': node => act(async () => {
+    await api.copyMessage(node.dataset.peer, node.dataset.item);
+    notice('已复制消息');
+  }),
   attach: () => act(() => api.chooseFiles(findDevice(selected).id)),
   'remove-paste': node => {
     const [attachment] = draftFor(selected).files.splice(Number(node.dataset.index), 1);

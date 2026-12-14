@@ -132,6 +132,7 @@ function installHandlers() {
     if (!result.canceled) service.setDirectory(result.filePaths[0]);
   });
   handle('copy', address => { if (service.snapshot().addresses.includes(address)) clipboard.writeText(address); });
+  handle('copy-message', async (peer, id) => clipboard.writeText(await service.messageText(peer, id)));
 }
 
 if (!app.requestSingleInstanceLock()) {

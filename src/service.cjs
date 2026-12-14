@@ -16,10 +16,11 @@ const { readJSON, sendJSON, request, requestJSON, sendFile } = require('./transp
 
 const ONLINE_MS = 22000;
 const MAX_CLIPBOARD_BYTES = 64 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_INLINE_CHARS = 4000;
+const MAX_INLINE_LINES = 40;
 
-function textMessage(value) {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text || text.length > MAX_MESSAGE) throw new Error(`消息长度须为 1 到 ${MAX_MESSAGE} 个字符。`);
+function textMessage(text) {
   return { id: randomUUID(), type: 'text', direction: 'out', text, at: Date.now(), status: 'sending' };
 }
 
@@ -246,11 +247,10 @@ class LanService extends EventEmitter {
     return peer;
   }
 
-  async sendText(peerId, value) {
-    const item = textMessage(value);
-    this.requirePeer(peerId);
-    this.append(peerId, item);
-    await this.deliver(peerId, item);
+  async sendText(peerId, text) {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('请输入消息内容。');
+    const items = await this.queueClipboard(peerId, text, []);
+    await this.deliverClipboard(peerId, items);
   }
 
   async offerFiles(peerId, sources) {
@@ -268,12 +268,34 @@ class LanService extends EventEmitter {
     if (errors.length > 0) throw new Error(errors.join('\n'));
   }
 
-  async sendClipboard(peerId, text, files) {
+  async stageClipboardFile(name, data, staged) {
+    const id = randomUUID();
+    const source = path.join(this.clipboardDir, id);
+    await fsp.mkdir(this.clipboardDir, { recursive: true, mode: 0o700 });
+    const handle = await fsp.open(source, 'wx', 0o600);
+    staged.push(source);
+    try { await handle.writeFile(data); } finally { await handle.close(); }
+    return fileMessage(source, id, name);
+  }
+
+  async queueClipboard(peerId, text, files) {
     this.requirePeer(peerId);
-    const items = text.trim() ? [textMessage(text)] : [];
+    if (typeof text !== 'string') throw new Error('消息内容无效。');
+    const items = [];
     const staged = [];
     let bytes = 0;
     try {
+      if (text.trim()) {
+        if (text.length > MAX_INLINE_CHARS || text.split(/\r\n?|\n/, MAX_INLINE_LINES + 1).length > MAX_INLINE_LINES) {
+          bytes = Buffer.byteLength(text);
+          if (bytes > MAX_TEXT_FILE_BYTES) throw new Error('长消息超过 8 MB，请先保存为 .txt 文件再发送。');
+          const item = await this.stageClipboardFile('长消息.txt', text, staged);
+          item.textAttachment = true;
+          items.push(item);
+        } else {
+          items.push(textMessage(text));
+        }
+      }
       for (const file of files) {
         if (typeof file.path === 'string' && path.isAbsolute(file.path)) {
           items.push(await fileMessage(file.path));
@@ -282,21 +304,19 @@ class LanService extends EventEmitter {
         if (!(file.data instanceof Uint8Array) || typeof file.name !== 'string') throw new Error('剪贴板中的附件无法读取。');
         bytes += file.data.byteLength;
         if (bytes > MAX_CLIPBOARD_BYTES) throw new Error('剪贴板附件超过 64 MB，请先保存为文件再发送。');
-        const id = randomUUID();
-        const source = path.join(this.clipboardDir, id);
-        await fsp.mkdir(this.clipboardDir, { recursive: true, mode: 0o700 });
-        const handle = await fsp.open(source, 'wx', 0o600);
-        staged.push(source);
-        try { await handle.writeFile(file.data); } finally { await handle.close(); }
-        items.push(await fileMessage(source, id, file.name));
+        items.push(await this.stageClipboardFile(file.name, file.data, staged));
       }
-      if (!items.length) return;
-      this.append(peerId, ...items);
+      if (items.length) this.append(peerId, ...items);
     } catch (error) {
       await Promise.allSettled(staged.map(source => fsp.unlink(source)));
       if (error.code === 'ENOENT') throw new Error('原文件已移动或删除，请移除该附件后重试。');
       throw error;
     }
+    return items;
+  }
+
+  async sendClipboard(peerId, text, files) {
+    const items = await this.queueClipboard(peerId, text, files);
     void this.deliverClipboard(peerId, items).catch(error => this.emit('notice', error.message));
   }
 
@@ -305,19 +325,42 @@ class LanService extends EventEmitter {
   }
 
   async pruneClipboardFiles() {
-    const pending = new Set(Object.values(this.data.threads).flat()
-      .filter(item => item.source && !['complete', 'declined'].includes(item.status))
+    const retained = new Set(Object.values(this.data.threads).flat()
+      .filter(item => item.source && (item.textAttachment || !['complete', 'declined'].includes(item.status)))
       .map(item => item.source));
     const files = await fsp.readdir(this.clipboardDir, { withFileTypes: true }).catch(() => []);
     await Promise.allSettled(files.filter(file => file.isFile() && ITEM.test(file.name))
       .map(file => path.join(this.clipboardDir, file.name))
-      .filter(source => !pending.has(source))
+      .filter(source => !retained.has(source))
       .map(source => fsp.unlink(source)));
   }
 
   async releaseClipboardSource(item) {
-    if (item.source === path.join(this.clipboardDir, item.id) && ['complete', 'declined'].includes(item.status)) {
+    if (!item.textAttachment && item.source === path.join(this.clipboardDir, item.id) && ['complete', 'declined'].includes(item.status)) {
       await fsp.unlink(item.source).catch(() => {});
+    }
+  }
+
+  async messageText(peerId, id) {
+    const item = typeof peerId === 'string' && Object.hasOwn(this.data.threads, peerId)
+      ? this.find(peerId, id) : undefined;
+    if (item?.type === 'text' && typeof item.text === 'string') return item.text;
+    if (item?.type !== 'file' || !item.textAttachment || !Number.isSafeInteger(item.size) || item.size <= 0 || item.size > MAX_TEXT_FILE_BYTES) {
+      throw new Error('找不到可复制的文本消息。');
+    }
+    const source = item.direction === 'out' ? item.source : item.savedPath;
+    if (!source) throw new Error('请先接收文本文件。');
+    const handle = await fsp.open(source, 'r').catch(() => { throw new Error('文本文件已移动或无法读取。'); });
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size !== item.size) throw new Error('文本文件已更改，无法复制原文。');
+      const chunks = [];
+      for await (const chunk of handle.createReadStream({ start: 0, end: item.size - 1, autoClose: false })) chunks.push(chunk);
+      const data = Buffer.concat(chunks);
+      if (data.length !== item.size) throw new Error('文本文件已更改，无法复制原文。');
+      return data.toString('utf8');
+    } finally {
+      await handle.close();
     }
   }
 
@@ -327,8 +370,8 @@ class LanService extends EventEmitter {
     this.save();
     try {
       const peer = this.requirePeer(peerId);
-      const { id, type, text, name, size } = item;
-      const { body } = await requestJSON(this.identity, peer, '/message', { profile: this.profile(), item: { id, type, text, name, size } });
+      const { id, type, text, name, size, textAttachment } = item;
+      const { body } = await requestJSON(this.identity, peer, '/message', { profile: this.profile(), item: { id, type, text, name, size, textAttachment } });
       if (item.status !== 'sending') return;
       item.status = type === 'text' ? 'sent' : ['complete', 'declined'].includes(body.status) ? body.status : 'offered';
     } catch (error) {
@@ -435,6 +478,9 @@ class LanService extends EventEmitter {
         entry = { type: 'text', text: item.text, status: 'sent' };
       } else if (item.type === 'file' && typeof item.name === 'string' && Number.isSafeInteger(item.size) && item.size >= 0) {
         entry = { type: 'file', name: fileNameOf(item.name), size: item.size, status: 'offered' };
+        if (item.textAttachment === true && item.size > 0 && item.size <= MAX_TEXT_FILE_BYTES && /\.txt$/i.test(entry.name)) {
+          entry.textAttachment = true;
+        }
       } else {
         return sendJSON(res, { error: '消息内容无效。' }, 400);
       }

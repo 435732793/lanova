@@ -99,6 +99,52 @@ test('manual connection, two-way messages, save collision, declining, retry and 
   assert.equal(fileNameOf('CON.txt'), '_CON.txt');
 });
 
+test('long pasted text is sent as a file and can be copied intact after receipt', async t => {
+  const directory = await root();
+  const options = { host: '127.0.0.1', discovery: false };
+  let sender = await makePeer(directory, 'sender', options);
+  const receiver = await makePeer(directory, 'receiver', options);
+  t.after(async () => {
+    await Promise.all([sender.stop(), receiver.stop()]);
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  await sender.add(`127.0.0.1:${receiver.port}`);
+  const text = '  中文🙂\r\n\t{"code": "<原文>"}\n'.repeat(800) + '  结尾  ';
+  await sender.sendClipboard(receiver.id, text, []);
+  const [outgoing] = sender.thread(receiver.id);
+  for (let attempt = 0; attempt < 100 && outgoing.status === 'sending'; attempt += 1) await wait(20);
+  assert.equal(outgoing.status, 'offered');
+  const incoming = receiver.find(sender.id, outgoing.id);
+  assert.equal(incoming.name, '长消息.txt');
+  assert.equal(incoming.textAttachment, true);
+  assert.equal(incoming.text, undefined);
+  await assert.rejects(receiver.messageText(sender.id, incoming.id), /先接收/);
+
+  await receiver.accept(sender.id, incoming.id);
+  assert.equal(await fs.readFile(incoming.savedPath, 'utf8'), text);
+  assert.equal(await receiver.messageText(sender.id, incoming.id), text);
+  assert.equal(outgoing.status, 'complete');
+  await sender.stop();
+  sender = await makePeer(directory, 'sender', options);
+  assert.equal(await sender.messageText(receiver.id, outgoing.id), text);
+
+  await sender.add(`127.0.0.1:${receiver.port}`);
+  const shortText = '  正常聊天🙂\n  ';
+  await sender.sendText(receiver.id, shortText);
+  assert.equal(await receiver.messageText(sender.id, receiver.thread(sender.id).at(-1).id), shortText);
+
+  const manyLines = '短行\n'.repeat(41);
+  await sender.sendText(receiver.id, manyLines);
+  const lineAttachment = receiver.thread(sender.id).at(-1);
+  assert.equal(lineAttachment.textAttachment, true);
+  assert.equal(await sender.messageText(receiver.id, lineAttachment.id), manyLines);
+
+  await assert.rejects(sender.sendClipboard(receiver.id, 'x'.repeat(8 * 1024 * 1024 + 1), []), /超过 8 MB/);
+  assert.equal(sender.thread(receiver.id).length, 3);
+  assert.equal(receiver.thread(sender.id).length, 3);
+});
+
 test('clipboard images survive a restart and copied originals remain untouched', async t => {
   const directory = await root();
   const options = { host: '127.0.0.1', discovery: false };
