@@ -4,11 +4,14 @@
     throw new Error(String(error));
   });
   const api = {};
-  for (const op of ['get', 'view', 'refresh', 'add', 'topology', 'chooseFiles', 'accept',
+  for (const op of ['view', 'refresh', 'add', 'topology', 'chooseFiles', 'accept',
     'decline', 'retry', 'reveal', 'rename', 'directory', 'copy', 'copyMessage', 'notificationSound']) {
     api[op] = (...args) => call(op, ...args);
   }
-  api.onState = listener => event.listen('state', ({ payload }) => listener(...payload));
+  const grouped = snapshot => ({ ...snapshot, peers: groupDevices(snapshot.peers, snapshot) });
+  api.get = async () => grouped(await call('get'));
+  api.onState = listener => event.listen('state', ({ payload: [snapshot, alerts] }) =>
+    listener(grouped(snapshot), alerts));
   api.onNotice = listener => event.listen('notice', ({ payload }) => listener(payload));
   api.sendClipboard = async (peer, text, files) => {
     if (files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) {

@@ -42,7 +42,10 @@ pub fn start(app: Arc<App>) {
         thread::spawn(move || {
             let mut buf = [0; 2049];
             while let Ok((size, SocketAddr::V4(addr))) = s.recv_from(&mut buf) {
-                if size > 2048 || !net::local(*addr.ip()) {
+                if size > 2048
+                    || !net::local(*addr.ip())
+                    || net::adapters().iter().any(|i| i.ip() == *addr.ip())
+                {
                     continue;
                 }
                 let Ok(v) = serde_json::from_slice::<Value>(&buf[..size]) else {

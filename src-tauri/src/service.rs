@@ -169,7 +169,7 @@ impl App {
         })?;
         if new {
             let mut state = self.state.lock().unwrap();
-            if state.focused.as_deref() != Some(peer) {
+            if !state.focused.iter().any(|id| id == peer) {
                 *state.unread.entry(peer.into()).or_default() += 1;
             }
             state

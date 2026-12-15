@@ -41,7 +41,7 @@ struct State {
     data: Value,
     seen: HashMap<String, Instant>,
     unread: HashMap<String, u32>,
-    focused: Option<String>,
+    focused: Vec<String>,
     deliveries: Vec<Value>,
     progress: HashMap<String, f64>,
     limited: bool,
@@ -133,7 +133,7 @@ impl App {
                 data,
                 seen: HashMap::new(),
                 unread: HashMap::new(),
-                focused: None,
+                focused: Vec::new(),
                 deliveries: vec![],
                 progress: HashMap::new(),
                 limited: true,
@@ -243,7 +243,7 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 let app = window.state::<Arc<App>>().inner().clone();
-                let peer = app.state.lock().unwrap().focused.clone();
+                let peer = app.state.lock().unwrap().focused.first().cloned();
                 if let Some(peer) = peer {
                     let paths = paths.clone();
                     thread::spawn(move || {

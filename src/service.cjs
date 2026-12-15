@@ -91,7 +91,9 @@ class LanService extends EventEmitter {
   }
 
   devices() {
-    return groupDevices(Object.values(this.data.peers).map(peer => ({ ...peer, online: this.online(peer.id) })));
+    return groupDevices(Object.values(this.data.peers).map(peer => ({ ...peer, online: this.online(peer.id) })), {
+      addresses: interfaces().map(i => i.address), self: this.profile(), threads: this.data.threads,
+    });
   }
 
   snapshot() {

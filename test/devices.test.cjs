@@ -24,3 +24,15 @@ test('topology parser keeps real IPv4 hops and unanswered probes on macOS and Wi
     { number: 1, ip: '192.168.3.24', latency: '<1 ms' },
   ]);
 });
+
+test('local interface history is filtered without losing conversations or merging unrelated machines', () => {
+  const old = { name: 'Mac', platform: 'darwin', ip: '192.168.3.1', online: false };
+  const local = ['a', 'b', 'c', 'd', 'e'].map(id => ({ ...old, id }));
+  const records = [...local, { ...old, id: 'real', ip: '192.168.0.104', online: true },
+    { ...old, id: 'other', ip: '192.168.0.105' }];
+  const options = { addresses: ['192.168.3.1:45832', '192.168.2.1:45832'] };
+  assert.deepEqual(groupDevices(records, options).map(p => p.id), ['real', 'other']);
+  const history = groupDevices(records, { ...options, threads: { b: [{}], c: [{}] } });
+  assert.deepEqual(history[0].ids, ['b', 'c']);
+  assert.equal(records.length, 7);
+});

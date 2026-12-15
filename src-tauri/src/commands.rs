@@ -37,10 +37,17 @@ pub fn run(app: &App, op: &str, args: &[Value]) -> Result<Value> {
         "get" => return Ok(app.snapshot()),
         "view" => {
             let mut s = app.state.lock().unwrap();
-            s.focused = arg(0).as_str().map(String::from);
-            if let Ok(id) = text(0) {
+            let ids: Vec<String> = arg(1)
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect();
+            for id in &ids {
                 s.unread.remove(id);
             }
+            s.focused = ids;
             app.change();
         }
         "refresh" => discovery::refresh(app),
