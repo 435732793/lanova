@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>NSLocalNetworkUsageDescription</key><string>星联需要访问局域网来发现设备、收发消息和文件。</string>
+</dict></plist>

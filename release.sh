@@ -33,11 +33,16 @@ tag="v$version"
 repo='435732793/lanova'
 assets=()
 
+shopt -s nullglob
 if [[ "$platform" != win ]]; then
-  assets+=("release/Xinglian-$version-mac-arm64.dmg" "release/Xinglian-$version-mac-x64.dmg")
+  mac_packages=(release/native/Xinglian-"$version"-mac-*.dmg)
+  if (( ! ${#mac_packages[@]} )); then echo "缺少当前版本 Mac 轻量包" >&2; exit 1; fi
+  assets+=("${mac_packages[@]}")
 fi
 if [[ "$platform" != mac ]]; then
-  assets+=("release/Xinglian-$version-windows-setup.exe")
+  win_packages=(release/native/Xinglian-"$version"-windows-*.exe)
+  if (( ! ${#win_packages[@]} )); then echo "缺少当前版本 Windows 轻量包" >&2; exit 1; fi
+  assets+=("${win_packages[@]}")
 fi
 
 for asset in "${assets[@]}"; do

@@ -1,0 +1,172 @@
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rfd::FileDialog;
+fn file_item(path: &Path, id: Uuid, label: &str) -> Result<Value> {
+    let meta = fs::metadata(path)?;
+    ensure!(meta.is_file(), "仅支持发送文件");
+    Ok(
+        json!({"id":id.to_string(),"at":now(),"direction":"out","type":"file","name":service::filename(label),"size":meta.len(),"source":path,"sourceTime":service::modified(&meta)?}),
+    )
+}
+fn stage(app: &App, data: &[u8], name: &str) -> Result<Value> {
+    let folder = app.dir.join("clipboard-files");
+    fs::create_dir_all(&folder)?;
+    let id = Uuid::new_v4();
+    let path = folder.join(id.to_string());
+    fs::File::create_new(&path)?.write_all(data)?;
+    file_item(&path, id, name)
+}
+pub fn files(app: &App, id: &str, paths: Vec<PathBuf>) -> Result<()> {
+    for path in paths {
+        app.send(
+            id,
+            file_item(
+                &path,
+                Uuid::new_v4(),
+                &path.file_name().context("文件名无效")?.to_string_lossy(),
+            )?,
+            false,
+        )?;
+    }
+    Ok(())
+}
+pub fn run(app: &App, op: &str, args: &[Value]) -> Result<Value> {
+    let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
+    let text = |i| string(arg(i));
+    match op {
+        "get" => return Ok(app.snapshot()),
+        "view" => {
+            let mut s = app.state.lock().unwrap();
+            s.focused = arg(0).as_str().map(String::from);
+            if let Ok(id) = text(0) {
+                s.unread.remove(id);
+            }
+            app.change();
+        }
+        "refresh" => discovery::refresh(app),
+        "add" => {
+            let mut parts = text(0)?.trim().split(':');
+            let ip = parts.next().unwrap();
+            let port = parts
+                .next()
+                .map(str::parse::<u16>)
+                .transpose()?
+                .unwrap_or(PORT);
+            ensure!(parts.next().is_none(), "地址无效");
+            return Ok(json!(app.connect(&json!({"ip":ip,"port":port}), true)?));
+        }
+        "topology" => return discovery::topology(app, text(0)?),
+        "rename" => {
+            let label = service::name(text(0)?);
+            ensure!(!label.is_empty(), "请输入名称");
+            app.edit(|d| {
+                d["settings"]["name"] = json!(label);
+                Ok(())
+            })?;
+            discovery::refresh(app);
+        }
+        "notificationSound" => app.edit(|d| {
+            d["settings"]["notificationSound"] = json!(arg(0) == true);
+            Ok(())
+        })?,
+        "directory" => {
+            if let Some(dir) = FileDialog::new().pick_folder() {
+                app.edit(|d| {
+                    d["settings"]["downloadDir"] = json!(dir);
+                    Ok(())
+                })?;
+            }
+        }
+        "chooseFiles" => {
+            if let Some(paths) = FileDialog::new().pick_files() {
+                files(app, text(0)?, paths)?;
+            }
+        }
+        "sendClipboard" => {
+            let peer = text(0)?;
+            app.peer(peer)?;
+            let message = text(1)?;
+            let mut items = vec![];
+            let mut size = 0;
+            if !message.trim().is_empty() {
+                if message.encode_utf16().count() > 4000
+                    || message.replace('\r', "\n").split('\n').count() > 40
+                {
+                    ensure!(message.len() <= 8388608, "长消息超过 8 MB");
+                    size = message.len();
+                    let mut item = stage(app, message.as_bytes(), "长消息.txt")?;
+                    item["textAttachment"] = json!(true);
+                    items.push(item);
+                } else {
+                    items.push(json!({"id":Uuid::new_v4().to_string(),"type":"text","text":message,"at":now(),"direction":"out"}));
+                }
+            }
+            for part in arg(2).as_array().context("附件无效")? {
+                let bytes = STANDARD.decode(string(&part["data"])?)?;
+                size += bytes.len();
+                ensure!(size <= 67108864, "剪贴板附件超过 64 MB");
+                items.push(stage(app, &bytes, string(&part["name"])?)?);
+            }
+            for item in items {
+                app.send(peer, item, false)?;
+            }
+        }
+        "accept" | "decline" => {
+            let dir = if arg(2) == true {
+                let Some(dir) = FileDialog::new().pick_folder() else {
+                    return Ok(Value::Null);
+                };
+                Some(dir)
+            } else {
+                None
+            };
+            app.accept(text(0)?, text(1)?, dir, op == "decline")?;
+        }
+        "retry" => {
+            let peer = text(0)?;
+            let item = app.item(peer, text(1)?)?;
+            if item["direction"] == "out" {
+                app.send(peer, item, true)?
+            } else {
+                app.accept(peer, text(1)?, None, false)?
+            }
+        }
+        "copy" | "copyMessage" => {
+            let content = if op == "copy" {
+                text(0)?.to_owned()
+            } else {
+                let item = app.item(text(0)?, text(1)?)?;
+                if item["type"] == "text" {
+                    string(&item["text"])?.to_owned()
+                } else {
+                    ensure!(item["textAttachment"] == true, "不是文本附件");
+                    let path = string(
+                        &item[if item["direction"] == "out" {
+                            "source"
+                        } else {
+                            "savedPath"
+                        }],
+                    )?;
+                    let len = fs::metadata(path)?.len();
+                    ensure!(len <= 8388608 && item["size"] == len, "文件已更改");
+                    fs::read_to_string(path)?
+                }
+            };
+            arboard::Clipboard::new()?.set_text(content)?;
+        }
+        "reveal" => {
+            let item = app.item(text(0)?, text(1)?)?;
+            let path = string(&item["savedPath"])?;
+            #[cfg(windows)]
+            std::process::Command::new("explorer.exe")
+                .arg(format!("/select,{path}"))
+                .spawn()?;
+            #[cfg(not(windows))]
+            std::process::Command::new("/usr/bin/open")
+                .args(["-R", path])
+                .spawn()?;
+        }
+        _ => bail!("不支持该操作"),
+    }
+    Ok(Value::Null)
+}

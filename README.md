@@ -9,7 +9,7 @@
 前往 [GitHub Releases](https://github.com/435732793/lanova/releases) 查看安装包。如果所需平台暂无安装包，可以[从源码构建](#从源码运行与构建)。
 
 - **macOS** 选择 `arm64`（Apple 芯片）或 `x64`（Intel）的 DMG，将星联拖入「应用程序」。本地构建使用临时签名，未经 Apple 公证。
-- **Windows** 使用同时支持 x64 和 ARM64 的 `Xinglian-*-windows-setup.exe`。本地构建未配置发布者签名。
+- **Windows** 按本机架构选择 `Xinglian-*-windows-x64.exe` 或 ARM64 版。轻量版使用系统 WebView2，离线机器请提前部署该运行时。本地构建未配置发布者签名。
 
 ## 使用
 
@@ -24,25 +24,22 @@
 
 ## 从源码运行与构建
 
-需要 Node.js 22.12 或更新版本及 npm。
+默认使用 Tauri 2 和 Rust，共用原有 HTML、CSS 和 JavaScript 界面。安装 Node.js 22.12+、npm、Rust stable 和 Perl。macOS 需要 Xcode 命令行工具。Windows 需要 Visual Studio C++ 构建工具、Windows SDK、WebView2 和用于构建 OpenSSL 的 Perl、NASM。
 
 ```sh
 git clone https://github.com/435732793/lanova.git
 cd lanova
 npm ci
 npm start
+npm run test:native
+npm run dist:native
 ```
 
-运行 `npm test` 执行测试。测试会监听本机端口，覆盖 UDP 发现、手动连接、双向聊天、文件传输、剪贴板图片和本地持久化。UDP 发现用例需要支持广播或组播的 IPv4 网络接口。
-
-| 构建主机 | 命令 | 产物 |
-| --- | --- | --- |
-| macOS | `./build.sh` | Apple 芯片和 Intel 的 DMG，以及 Windows 统一安装程序 |
-| Windows | `.\build.cmd` | Windows x64 / ARM64 统一安装程序 |
-
-构建脚本会安装缺失的依赖，产物位于 `release/`。可在 `.electron-dist/` 缓存对应版本的 Electron 运行时 ZIP，也可通过 `XINGLIAN_ELECTRON_DIST` 指定缓存目录。Windows 打包需要 `win32-x64` 和 `win32-arm64`，macOS 一键打包还需要 `darwin-x64` 和 `darwin-arm64`。
-
-单独打包可运行 `npm run dist:mac -- --publish never` 或 `npm run dist:win -- --publish never`。打包成功后会清理对应平台的旧安装包及构建中间产物。品牌素材位于 `assets/`，可在安装了 ImageMagick 和 Node.js 的 macOS 上运行 `./scripts/generate-brand-assets.sh` 重新生成。
+- `npm start` 用 Tauri 启动。首次运行前退出旧版，避免同一设备身份同时在线。轻量版首次启动将旧版身份、配置、会话和仍保留的剪贴板附件复制到系统应用数据目录下的 `local.xinglian.desktop`，旧目录 `星联` 保持不变。此后两份记录独立更新，切回旧版不会同步新增记录。
+- `npm run dist:native` 生成本机架构的安装包，输出到 `release/native/`。也可使用 `npm run dist:mac` 或 `npm run dist:win` 指定平台。`./build.sh` 在 Mac 上构建本机包，已安装 MinGW、makensis 和 Rust 的 `x86_64-pc-windows-gnu` 目标时也会构建 Windows x64 包。`build.cmd` 在 Windows 上构建本机架构。可用 `npm run dist:native -- x86_64-apple-darwin` 等命令指定已安装的目标。
+- `npm run test:native` 以旧版 Node 服务和 Rust 服务在回环地址测试双向通信、传输和数据导入。`npm test` 运行旧版回归测试，需要允许本机监听和局域网发现。
+- 保留旧版兼容入口 `npm run start:electron`、`./build.sh --electron` 和 `build.cmd --electron`，输出仍位于 `release/`。不要和轻量版同时运行。
+- 品牌素材位于 `assets/`，在装有 ImageMagick 和 Node.js 的 macOS 上运行 `./scripts/generate-brand-assets.sh` 可重新生成。
 
 ### 创建 GitHub Release
 
@@ -55,7 +52,7 @@ git push origin refs/tags/v1.0.0
 bash release.sh
 ```
 
-`--dry-run` 在本地检查安装包并列出待上传文件。脚本默认需要两个 macOS DMG 和一个 Windows EXE。只准备了一个平台时，在命令末尾加 `mac` 或 `win`。上传后可在 GitHub Releases 核对草稿并正式发布。
+`--dry-run` 在本地检查安装包并列出待上传文件。脚本默认检查 `release/native/` 中当前版本的 macOS 和 Windows 安装包，每个平台至少一个架构。只准备了一个平台时，在命令末尾加 `mac` 或 `win`。上传后可在 GitHub Releases 核对草稿并正式发布。
 
 ## 网络与数据
 

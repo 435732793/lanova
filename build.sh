@@ -11,6 +11,18 @@ if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
   exit 1
 fi
 
+if [[ "${1:-}" != --electron ]]; then
+  cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+  if [[ ! -x node_modules/.bin/tauri ]]; then
+    npm ci --include=dev --no-audit --no-fund
+  fi
+  npm run dist:native
+  if command -v x86_64-w64-mingw32-gcc >/dev/null && command -v makensis >/dev/null && rustup target list --installed | grep -qx x86_64-pc-windows-gnu; then
+    npm run dist:native -- x86_64-pc-windows-gnu
+  fi
+  exit 0
+fi
+
 electron_dist_override=''
 if [[ -n "${XINGLIAN_ELECTRON_DIST:-}" ]]; then
   if ! electron_dist_override="$(cd -- "$XINGLIAN_ELECTRON_DIST" && pwd -P)"; then
@@ -43,9 +55,9 @@ else
 fi
 
 printf '\n正在构建 macOS 安装包（Apple 芯片和 Intel）…\n'
-npm run dist:mac -- --publish never "$@"
+npm run dist:electron:mac -- --publish never "$@"
 
 printf '\n正在构建 Windows 安装包（x64 和 ARM64）…\n'
-npm run dist:win -- --publish never "$@"
+npm run dist:electron:win -- --publish never "$@"
 
 printf '\n打包完成。安装包位于 %s/release/\n' "$PWD"

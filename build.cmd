@@ -22,6 +22,13 @@ if errorlevel 1 (
   if errorlevel 1 goto :failed
 )
 
+if /I "%~1"=="--electron" goto :legacy
+call npm.cmd run dist:native
+set "XL_EXIT=%ERRORLEVEL%"
+popd
+exit /b %XL_EXIT%
+
+:legacy
 set "XL_ELECTRON_VERSION="
 for /f "delims=" %%V in ('node -p "require('./node_modules/electron/package.json').version"') do set "XL_ELECTRON_VERSION=%%V"
 if not defined XL_ELECTRON_VERSION goto :failed
@@ -42,7 +49,7 @@ echo Using the default Electron cache. Missing runtimes will be downloaded.
 
 :build
 echo Building the Windows installer for x64 and ARM64...
-call npm.cmd run dist:win -- --publish never %XL_ELECTRON_ARG%
+call npm.cmd run dist:electron:win -- --publish never %XL_ELECTRON_ARG%
 set "XL_EXIT=%ERRORLEVEL%"
 if "%XL_EXIT%"=="0" echo Build complete. Output: "%CD%\release"
 popd

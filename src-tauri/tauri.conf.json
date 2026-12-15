@@ -1,0 +1,23 @@
+{
+  "productName": "星联",
+  "identifier": "local.xinglian.desktop",
+  "build": {
+    "beforeBuildCommand": "node scripts/native-ui.cjs",
+    "beforeDevCommand": "node scripts/native-ui.cjs",
+    "frontendDist": "../native-ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{"title":"星联","width":1220,"height":800,"minWidth":820,"minHeight":620}],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; form-action 'none'; base-uri 'none'",
+      "capabilities": [{"identifier":"main","windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["../assets/icon.png","../assets/icon.icns","../assets/icon.ico"],
+    "macOS": {"minimumSystemVersion":"12.0"},
+    "windows": {"nsis":{"languages":["SimpChinese","English"]}}
+  }
+}

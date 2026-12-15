@@ -12,15 +12,21 @@
   "private": true,
   "main": "src/main.cjs",
   "scripts": {
-    "start": "electron .",
+    "start": "tauri dev",
+    "start:electron": "electron .",
+    "dist:native": "node scripts/native-build.cjs",
+    "test:native": "node scripts/native-ui.cjs && cargo test --manifest-path src-tauri/Cargo.toml --release --locked",
     "test": "node --test test/*.test.cjs",
-    "dist:mac": "electron-builder --mac dmg --arm64 --x64",
-    "dist:win": "electron-builder --win nsis --x64 --arm64"
+    "dist:mac": "node scripts/native-build.cjs mac",
+    "dist:win": "node scripts/native-build.cjs win",
+    "dist:electron:mac": "electron-builder --mac dmg --arm64 --x64",
+    "dist:electron:win": "electron-builder --win nsis --x64 --arm64"
   },
   "dependencies": {
     "node-forge": "1.4.0"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "electron": "45.7.0",
     "electron-builder": "26.18.0"
   },

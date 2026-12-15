@@ -16,3 +16,7 @@ node_modules/
 Thumbs.db
 [Dd]esktop.ini
 *.log
+
+/src-tauri/target/
+/src-tauri/gen/
+/native-ui/
