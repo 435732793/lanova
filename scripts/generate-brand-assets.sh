@@ -5,23 +5,24 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 brand_tmp=$(mktemp -d "${TMPDIR:-/tmp}/xinglian-brand.XXXXXX")
 trap 'rm -rf -- "$brand_tmp"' EXIT
 
-star="path 'M 512,235 C 520,235 524,241 526,249 C 565,415 611,459 761,498 C 777,502 777,522 761,526 C 611,565 565,609 526,775 C 522,794 502,794 498,775 C 459,609 413,565 263,526 C 247,522 247,502 263,498 C 413,459 459,415 498,249 C 500,241 504,235 512,235 Z'"
-orbit='push graphic-context translate 512,512 rotate -34 ellipse 0,0 312,151 0,360 pop graphic-context'
-nodes='circle 771,338 793,338 circle 253,686 273,686'
+# A pair of speech bubbles with a four-point star cut through the front one.
+front="path 'M 436,212 C 584,212 701,316 701,451 C 701,586 584,690 436,690 Q 389,690 348,676 L 224,719 Q 199,728 207,701 L 239,610 Q 171,542 171,451 C 171,316 288,212 436,212 Z'"
+back="path 'M 739,380 C 806,425 853,493 853,575 Q 853,660 792,723 L 819,803 Q 826,826 803,819 L 692,780 C 565,819 451,769 403,731 C 618,750 788,579 739,380 Z'"
+star="path 'M 456,301 Q 464,286 470,303 C 480,390 500,414 580,435 Q 597,441 580,449 C 488,466 465,493 423,587 Q 415,604 409,587 C 401,503 379,474 298,454 Q 280,447 298,440 C 384,423 418,392 456,301 Z'"
 tile='roundrectangle 75,75 949,949 207,207'
 
-magick -size 1024x1024 xc:none -fill white -draw "$star" "$brand_tmp/star.png"
-magick -size 1024x1024 xc:none -fill none -stroke '#36a781' -strokewidth 22 -draw "$orbit" \
-  -stroke none -fill '#087758' -draw "$star" -fill '#147f62' -draw "$nodes" \
-  -resize 512x512 -strip PNG32:assets/logo.png
+draw_mark() {
+  magick -size 1024x1024 xc:none -fill "$1" -draw "$back" -fill "$2" -draw "$front" \
+    \( -size 1024x1024 xc:none -fill white -draw "$star" \) -compose DstOut -composite "$3"
+}
 
-magick -size 1024x1024 radial-gradient:'#216e58-#0b2923' -gravity center -alpha set \
-  \( -size 1024x1024 xc:none -fill white -draw "$tile" \) -compose DstIn -composite -compose Over \
-  -fill none -stroke '#398976' -strokewidth 3 -draw 'roundrectangle 77,77 947,947 207,207' \
-  -stroke '#57c6a2' -strokewidth 19 -draw "$orbit" \
-  -stroke none -fill '#97f1c7' -draw "$nodes" \
-  \( -size 1024x1024 gradient:'#e7ffbf-#78edbd' -alpha set "$brand_tmp/star.png" -compose DstIn -composite \) \
-  -compose Over -composite -strip PNG32:assets/icon.png
+draw_mark '#38c89b' '#057963' "$brand_tmp/mark.png"
+magick "$brand_tmp/mark.png" -trim +repage -resize 460x460 -gravity center -background none -extent 512x512 -strip PNG32:assets/logo.png
+
+draw_mark '#a4ffda' white "$brand_tmp/light.png"
+magick -size 1024x1024 gradient:'#13ca94-#006559' -alpha set \
+  \( -size 1024x1024 xc:none -fill white -draw "$tile" \) -compose DstIn -composite \
+  "$brand_tmp/light.png" -compose Over -composite -strip PNG32:assets/icon.png
 
 magick assets/icon.png -define icon:auto-resize=256,128,64,48,32,24,16 assets/icon.ico
 

@@ -69,6 +69,7 @@ class LanService extends EventEmitter {
     this.data = this.store.data;
     this.presence = new Map();
     this.progress = new Map();
+    this.deliveries = [];
     this.polling = false;
     this.connections = new Set();
     this.discovery = new Discovery({
@@ -101,7 +102,7 @@ class LanService extends EventEmitter {
     return {
       self: this.profile(), status: this.status, settings: { ...this.data.settings },
       addresses: [...new Set(interfaces().map(({ address }) => address))].map(address => `${address}:${this.port}`),
-      peers: this.devices(), threads,
+      peers: this.devices(), threads, deliveries: this.deliveries.map(({ start, ...entry }) => entry),
     };
   }
 
@@ -367,14 +368,25 @@ class LanService extends EventEmitter {
   async deliver(peerId, item) {
     item.status = 'sending';
     delete item.error;
+    // Bounded session diagnostics. Keep message content and filenames out of the trace.
+    const trace = { peerId, type: item.type, at: Date.now() };
+    this.deliveries.unshift(trace);
+    this.deliveries.length = Math.min(32, this.deliveries.length);
     this.save();
+    trace.start = performance.now();
     try {
       const peer = this.requirePeer(peerId);
+      trace.destination = `${peer.ip}:${peer.port}`;
       const { id, type, text, name, size, textAttachment } = item;
-      const { body } = await requestJSON(this.identity, peer, '/message', { profile: this.profile(), item: { id, type, text, name, size, textAttachment } });
+      const { body } = await requestJSON(this.identity, peer, '/message', { profile: this.profile(), item: { id, type, text, name, size, textAttachment } }, trace);
+      const valid = type === 'text' ? body?.status === 'sent' :
+        ['offered', 'downloading', 'failed', 'complete', 'declined'].includes(body?.status);
+      if (!valid) throw new Error('未收到有效的投递确认。');
+      trace.ack = Math.round((performance.now() - trace.start) * 10) / 10;
       if (item.status !== 'sending') return;
       item.status = type === 'text' ? 'sent' : ['complete', 'declined'].includes(body.status) ? body.status : 'offered';
     } catch (error) {
+      trace.failed = Math.round((performance.now() - trace.start) * 10) / 10;
       if (item.status !== 'sending') return;
       item.status = 'failed';
       item.error = error.message;

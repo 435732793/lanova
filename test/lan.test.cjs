@@ -58,6 +58,14 @@ test('manual connection, two-way messages, save collision, declining, retry and 
   assert.equal(win.thread(mac.id).find(item => item.direction === 'in').text, '你好，世界！\n👋');
   assert.equal(mac.thread(winId).find(item => item.direction === 'in').text, '收到');
 
+  const [trace] = mac.snapshot().deliveries;
+  assert.equal(trace.destination, `127.0.0.1:${win.port}`);
+  assert.equal(trace.source, '127.0.0.1');
+  assert.match(trace.protocol, /^TLS/);
+  assert.ok(trace.tcp <= trace.tls && trace.tls <= trace.sent && trace.sent <= trace.ack);
+  assert.ok(trace.bytes > 0);
+  assert.doesNotMatch(JSON.stringify(trace), /你好/);
+
   const source = path.join(directory, '会议纪要 📎.bin');
   const contents = randomBytes(8 * 1024 * 1024);
   await fs.writeFile(source, contents);
@@ -88,6 +96,8 @@ test('manual connection, two-way messages, save collision, declining, retry and 
   await mac.sendText(winId, '重连后发送');
   const failed = mac.thread(winId).at(-1);
   assert.equal(failed.status, 'failed');
+  assert.ok(mac.snapshot().deliveries[0].failed >= 0);
+  assert.equal(mac.snapshot().deliveries[0].ack, undefined);
   win = await makePeer(directory, 'Windows', options);
   assert.equal(win.id, winId);
   assert.equal(win.find(mac.id, file.id).savedPath, file.savedPath);

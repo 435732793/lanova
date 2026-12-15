@@ -255,7 +255,7 @@ function showThread(peer) {
       </form><div class="drop-indicator" aria-hidden="true">${icon('download')}松开即可发送文件</div></div>`);
     $('message').value = draftFor(selected).text;
   }
-  update($('thread-head'), `<span class="avatar thread-avatar ${peer.platform === 'win32' ? 'blue' : ''}">${icon(deviceIcon(peer.platform))}</span><div class="thread-profile"><h2>${safe(peer.name)}</h2><p><span class="status-dot ${peer.online ? '' : 'muted'}"></span>${peer.online ? '在线' : '离线'}<span class="middot">·</span>${platform(peer.platform)}<span class="middot">·</span>${safe(peer.ip)}</p></div><span class="local-pill">${icon('lock')}局域网直连</span>`);
+  update($('thread-head'), `<span class="avatar thread-avatar ${peer.platform === 'win32' ? 'blue' : ''}">${icon(deviceIcon(peer.platform))}</span><div class="thread-profile"><h2>${safe(peer.name)}</h2><p><span class="status-dot ${peer.online ? '' : 'muted'}"></span>${peer.online ? '在线' : '离线'}<span class="middot">·</span>${platform(peer.platform)}<span class="middot">·</span>${safe(peer.ip)}</p></div><button class="local-pill" data-action="topology" title="查看路径和消息投递">${icon('network')}网络拓扑</button>`);
   const messages = $('messages');
   const atBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 90;
   let previous;
@@ -288,18 +288,23 @@ function showTransfers() {
   workspace.querySelector('.transfer-body').scrollTop = scrollTop;
 }
 
+function matchesRoute(target) {
+  return routeAttempt?.id === target.id && routeAttempt.ip === target.ip && routeAttempt.port === target.port;
+}
+
 async function probeRoute(id) {
   const target = findDevice(id);
   if (!target) return;
-  if (routeAttempt?.pending && routeAttempt.id === target.id && routeAttempt.ip === target.ip) return;
+  if (routeAttempt?.pending && matchesRoute(target)) return;
   routeTarget = id;
-  const attempt = { id: target.id, ip: target.ip, pending: true };
+  const attempt = { id: target.id, ip: target.ip, port: target.port, pending: true };
   routeAttempt = attempt;
   render();
   try { attempt.result = await api.topology(target.id); }
   catch (error) { attempt.error = error.message; }
   finally {
     attempt.pending = false;
+    attempt.finished = Date.now();
     if (routeAttempt === attempt && page === 'topology') render();
   }
 }
@@ -308,43 +313,64 @@ function routeNode({ label, name, address, symbol, unconfirmed = false }) {
   return `<li class="route-node ${unconfirmed ? 'unconfirmed' : ''}"><span class="route-tile">${icon(symbol)}</span><small>${safe(label)}</small><strong title="${safe(name)}">${safe(name)}</strong><code>${safe(address)}</code></li>`;
 }
 
+const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false });
+
+function deliveryPanel(target) {
+  const entries = state.deliveries.filter(entry => entry.peerId === target?.id);
+  const steps = [['tcp', 'TCP 连接'], ['tls', 'TLS 指纹校验'], ['sent', '本机发出'], ['ack', '对端确认']];
+  const row = (entry, index) => {
+    const failed = entry.failed != null;
+    const label = failed ? '未确认' : entry.ack != null ? '已确认' : '投递中';
+    const total = entry.ack ?? entry.failed;
+    return `<details ${index === 0 ? 'open' : ''}><summary>
+      <time>${clock.format(entry.at)}</time><strong>${entry.type === 'text' ? '文本消息' : '文件邀请'}</strong>
+      <span class="delivery-result ${failed ? 'failed' : ''}">${label} · ${total == null ? '…' : total + ' ms'}</span></summary>
+      <div class="delivery-meta">${entry.ack != null && !reducedMotion.matches ? '<button data-action="replay" class="link-button">▷ 回放投递</button>' : ''}${safe(entry.source || '本机')} → ${safe(entry.destination || '地址不可用')} ${entry.protocol ? ' · ' + safe(entry.protocol) + ' · JSON ' + sizeOf(entry.bytes) : ''}</div>
+      <ol class="delivery-steps">${steps.map(([key, title]) => `<li data-ms="${entry[key] ?? 0}" class="${entry[key] == null ? '' : 'done'}">${title}<code>${entry[key] == null ? '—' : '+' + entry[key] + ' ms'}</code></li>`).join('')}</ol>
+      </details>`;
+  };
+  return `<section class="delivery"><header><h3>消息投递</h3><small>本次运行 · 发送记录</small></header>
+    ${entries.length ? entries.map(row).join('') : `<ol class="delivery-steps">${steps.map(([, title], i) => `<li>${title}<code>0${i + 1}</code></li>`).join('')}</ol>
+      <p>向${target ? safe(target.name) : '局域网设备'}发送一条消息后，这里会显示投递过程。</p>`}
+    <p>时间为从发起请求算起的累计值。UDP 发现设备，HTTPS 直发消息。对端确认表示应用已收到消息，文件需对方接受后另行下载。</p></section>`;
+}
+
 function showTopology() {
-  const title = head('网络拓扑', '查看本机到所选设备的 IPv4 路径和星联连接状态。');
   const target = findDevice(routeTarget) || state.peers.find(peer => peer.online) || state.peers[0];
-  if (!target) {
-    update(workspace, `${title}<div class="thread-empty"><span>${icon('network')}</span><h3>等待可探测设备</h3><p>局域网设备出现后，即可选择目标。</p><button class="button secondary" data-action="add">${icon('plus')}通过 IP 添加</button></div>`);
-    return;
-  }
-  routeTarget ||= target.id;
-  const attempt = routeAttempt?.id === target.id && routeAttempt.ip === target.ip ? routeAttempt : undefined;
+  const title = head('网络拓扑', '查看局域网路径与消息投递耗时', target ?
+    '<button class="button secondary" data-action="route-chat">打开会话</button>' :
+    '<button class="button secondary" data-action="add">通过 IP 添加</button>');
+  routeTarget = target?.id;
+  const attempt = target && matchesRoute(target) ? routeAttempt : undefined;
   const result = attempt?.result;
   const hops = result?.hops || [];
-  const reached = hops.some(hop => hop.ip === target.ip);
-  const responding = hops.filter(hop => hop.ip).length;
-  const nodes = [routeNode({ label: '本机', name: state.self.name, address: result?.source || '待识别出口地址', symbol: deviceIcon(state.self.platform) })];
-  let unanswered = false;
+  const reached = hops.some(hop => hop.ip === target?.ip);
+  const connected = result?.latency != null;
+  const nodes = [routeNode({ label: '本机', name: state.self.name, address: result?.source || (target ? '出口待确认' : state.addresses[0] || '等待网络'), symbol: deviceIcon(state.self.platform) })];
   for (const hop of hops) {
     if (hop.ip === target.ip) break;
-    if (!hop.ip && unanswered) continue;
-    unanswered = !hop.ip;
-    nodes.push(routeNode({ label: `第 ${hop.number} 跳`, name: hop.ip ? '路由节点' : '探测未应答', address: hop.ip || '—', symbol: hop.ip ? 'network' : 'scan', unconfirmed: !hop.ip }));
+    nodes.push(routeNode({ label: `第 ${hop.number} 跳 · ${hop.latency || '—'}`, name: hop.ip ? '路由节点' : '未应答', address: hop.ip || '未知地址', symbol: hop.ip ? 'network' : 'scan', unconfirmed: !hop.ip }));
   }
-  nodes.push(routeNode({ label: '目标设备', name: target.name, address: target.ip, symbol: deviceIcon(target.platform), unconfirmed: !reached }));
-
-  const status = attempt?.pending ? '正在探测路径…' : attempt?.error || (result?.outsideLan ? '目标地址当前不在本机可用的局域网范围。' :
-    !result ? '选择目标后开始探测。' : !result.available ? '系统路径探测不可用。连接状态来自星联实测。' :
-      reached ? '已收到目标的路径探测应答。' : '路径探测未收到目标应答。请同时查看星联连接状态。');
+  nodes.push(routeNode(target ? { label: '目标设备', name: target.name, address: `${target.ip}:${target.port}`, symbol: deviceIcon(target.platform), unconfirmed: !reached } :
+    { label: 'UDP 发现', name: '等待设备', address: '239.255.76.32:45832', symbol: 'scan', unconfirmed: true }));
+  const status = !target ? '连接同一局域网的设备后可探测路径。' : attempt?.pending ? '正在探测 IPv4 路径与 HTTPS 连接…' : attempt?.error ||
+    (result?.outsideLan ? '目标地址超出局域网范围。' : !result ? '点击开始探测，查看当前路径。' :
+      !result.available ? '系统未返回路径信息。' : reached ? '目标已响应路径探测。' : '目标未响应路径探测。');
   const options = state.peers.map(peer => `<option value="${peer.id}" ${peer.id === target.id ? 'selected' : ''}>${safe(peer.name)} · ${safe(peer.ip)}</option>`).join('');
+  const scroll = workspace.querySelector('.topology-body')?.scrollTop || 0;
   update(workspace, `${title}<div class="topology-body">
-    <div class="topology-control"><label for="route-target">目标设备</label><select class="text-field" id="route-target">${options}</select>
-      <button class="button primary" data-action="probe-route" ${attempt?.pending ? 'disabled' : ''}>${icon('refresh')}${attempt?.pending ? '探测中…' : result ? '重新探测' : '开始探测'}</button></div>
-    <section class="route-card"><header><h3>端到端路径</h3><p role="status">${safe(status)}</p></header>
-      <ol class="route-nodes" aria-label="从本机到目标设备的路径">${nodes.join('')}</ol>
-      <p class="route-note">看板显示有应答的 IP 跳点。交换机、无应答节点和同网段的无线接入点通常不会返回路径信息。</p></section>
-    <dl class="route-stats"><div><dt>出口网卡</dt><dd>${safe(result?.adapter || '—')}</dd></div>
-      <div><dt>应答跳点</dt><dd>${result?.available ? responding : '—'}</dd></div>
-      <div><dt>星联连接响应</dt><dd>${result?.latency != null ? `${result.latency} ms` : result && !result.outsideLan ? '未建立连接' : '—'}</dd></div></dl>
-    </div>`);
+    ${target ? `<div class="topology-control"><label for="route-target">目标设备</label><select class="text-field" id="route-target">${options}</select>
+      <button class="button primary" data-action="probe-route" ${attempt?.pending ? 'disabled' : ''}>${icon('refresh')}${attempt?.pending ? '探测中…' : result ? '重新探测' : '开始探测'}</button></div>` : ''}
+    <section class="route-card ${attempt?.pending ? 'probing' : ''}">
+      <header><h3>IPv4 路径</h3><span>${attempt?.finished ? clock.format(attempt.finished) : 'LAN'} &nbsp; / &nbsp; ${state.peers.filter(peer => peer.online).length} 台在线</span></header>
+      <ol class="route-nodes" aria-label="当前探测路径">${nodes.join('')}</ol>
+      <dl class="route-stats"><div><dt>出口网卡</dt><dd>${safe(result?.adapter || '—')}</dd></div>
+      <div><dt>应答跳点</dt><dd>${result?.available ? hops.filter(hop => hop.ip).length : '—'}</dd></div>
+      <div><dt>HTTPS 往返</dt><dd>${connected ? result.latency + ' ms' : result && !result.outsideLan ? '未连接' : '—'}</dd></div></dl>
+    </section>
+    <p class="route-note" role="status">${safe(status)}${target ? ' 探测仅显示 IP 跳点，无法还原每条消息经过的交换机或无线接入点。' : ''}</p>
+    ${deliveryPanel(target)}</div>`);
+  workspace.querySelector('.topology-body').scrollTop = scroll;
 }
 
 function showSettings() {
@@ -395,8 +421,25 @@ const actions = {
     const target = findDevice(selected) || findDevice(routeTarget) || state.peers.find(peer => peer.online) || state.peers[0];
     routeTarget = target?.id;
     changePage('topology');
-    if (target && (routeAttempt?.id !== target.id || routeAttempt.ip !== target.ip)) void probeRoute(target.id);
+    if (target && !matchesRoute(target)) void probeRoute(target.id);
   },
+  replay: async button => {
+    const steps = [...button.closest('details').querySelectorAll('[data-ms]')];
+    const total = Number(steps.at(-1).dataset.ms) || 1;
+    button.disabled = true;
+    button.textContent = '回放中…';
+    try {
+      // Stretch the measured timeline to three seconds without issuing network requests.
+      await Promise.all(steps.map(step => step.animate([
+        { opacity: 0.32 }, { opacity: 1, color: '#00815f', transform: 'translateY(-4px)' },
+        { opacity: 1, transform: 'translateY(0)' },
+      ], { duration: 420, delay: 3000 * Number(step.dataset.ms) / total, fill: 'backwards' }).finished));
+    } finally {
+      button.disabled = false;
+      button.textContent = '▷ 回放投递';
+    }
+  },
+  'route-chat': () => changePage('chat', routeTarget),
   'probe-route': () => { void probeRoute($('route-target').value); },
   settings: () => changePage('settings'),
   peer: node => {

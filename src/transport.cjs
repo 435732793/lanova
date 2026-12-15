@@ -21,10 +21,12 @@ function sendJSON(response, body, status = 200) {
   response.end(bytes);
 }
 
-function request(identity, peer, endpoint, payload) {
+function request(identity, peer, endpoint, payload, trace) {
   const data = payload === undefined ? null : JSON.stringify(payload);
   return new Promise((resolve, reject) => {
     let id;
+    const start = trace?.start ?? performance.now();
+    const elapsed = () => Math.round((performance.now() - start) * 10) / 10;
     const client = https.request({
       host: peer.ip, port: peer.port, path: endpoint, method: data === null ? 'GET' : 'POST',
       ...identity, rejectUnauthorized: false, minVersion: 'TLSv1.2', agent: false,
@@ -49,6 +51,13 @@ function request(identity, peer, endpoint, payload) {
       reject(messages[error.code] ? new Error(messages[error.code]) : error);
     });
     client.on('close', () => clearTimeout(handshake));
+    if (trace) {
+      client.once('socket', socket => socket.once('connect', () => {
+        trace.tcp = elapsed();
+        trace.source = socket.localAddress;
+      }));
+      client.once('finish', () => { trace.sent = elapsed(); });
+    }
     client.on('socket', socket => socket.once('secureConnect', () => {
       clearTimeout(handshake);
       const cert = socket.getPeerCertificate();
@@ -57,13 +66,18 @@ function request(identity, peer, endpoint, payload) {
         client.destroy(new Error('对方设备的身份与记录不匹配。'));
         return;
       }
+      if (trace) {
+        trace.tls = elapsed();
+        trace.protocol = socket.getProtocol();
+        trace.bytes = Buffer.byteLength(data || '');
+      }
       client.end(data ?? undefined);
     }));
   });
 }
 
-async function requestJSON(identity, peer, endpoint, payload) {
-  const { response, id } = await request(identity, peer, endpoint, payload);
+async function requestJSON(identity, peer, endpoint, payload, trace) {
+  const { response, id } = await request(identity, peer, endpoint, payload, trace);
   return { body: await readJSON(response), id };
 }
 
