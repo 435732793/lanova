@@ -11,6 +11,7 @@ const { Store } = require('./store.cjs');
 const { Discovery } = require('./discovery.cjs');
 const { groupDevices } = require('./devices.cjs');
 const { inspectRoute } = require('./topology.cjs');
+const { version: receivedVersion } = require('./received.cjs');
 const { PORT, MAX_MESSAGE, ITEM, makeIdentity, fingerprint, interfaces, isLocal, nameOf, fileNameOf, parseAddress, validateProfile } = require('./protocol.cjs');
 const { readJSON, sendJSON, request, requestJSON, sendFile } = require('./transport.cjs');
 
@@ -98,7 +99,7 @@ class LanService extends EventEmitter {
 
   snapshot() {
     const threads = Object.fromEntries(Object.entries(this.data.threads).map(([peerId, entries]) => [peerId, entries.map(item => {
-      const { source, sourceTime, savedPath, receipt, ...display } = item;
+      const { source, sourceTime, savedPath, savedVersion, receipt, ...display } = item;
       return { ...display, saved: Boolean(savedPath), progress: this.progress.get(item.id) ?? null };
     })]));
     return {
@@ -434,7 +435,9 @@ class LanService extends EventEmitter {
       } });
       await pipeline(response, counter, fs.createWriteStream(temp, { flags: 'wx', mode: 0o600 }));
       if (received !== item.size) throw new Error('文件未完整接收。');
-      item.savedPath = await commitFile(temp, directory, item.name);
+      const savedPath = await commitFile(temp, directory, item.name);
+      item.savedVersion = receivedVersion(await fsp.lstat(savedPath));
+      item.savedPath = savedPath;
       item.status = 'complete';
       item.receipt = 'complete';
     } catch (error) {

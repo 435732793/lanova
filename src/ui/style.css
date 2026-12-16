@@ -291,7 +291,22 @@ kbd { flex: none; font: 10px var(--mono); background: #fff; padding: 3px 4px; bo
 .switch:disabled { opacity: .6; cursor: default; }
 .name-form, .directory-row { display: flex; align-items: center; gap: 8px; }
 .name-form input { max-width: 320px; }
+.directory-row { flex-wrap: wrap; }
+.directory-row button, .setting-toggle .button { flex: none; }
 .directory-row span { border-radius: 7px; border: 1px solid var(--line); padding: 8px; color: #557066; font: 11px/1.6 var(--mono); overflow-wrap: anywhere; }
+.button.danger { color: #903e34; border-color: #efd1c8; background: #fff5f2; }
+.button.danger:hover:not(:disabled) { background: #fbe9e3; }
+.received-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.received-toolbar strong { font-size: 13px; overflow-wrap: anywhere; }
+.received-sort, .received-actions > div, .received-actions label { display: flex; align-items: center; gap: 7px; }
+.received-sort select { padding: 6px 8px; font-size: 12px; }
+.received-actions { padding: 8px 0; margin-top: 5px; font-size: 12px; }
+.received-files { margin: 0; padding: 0; list-style: none; max-height: 285px; overflow-y: auto; }
+.received-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 5px 8px 0; border-top: 1px solid var(--line); }
+.received-files input, .received-actions input { accent-color: var(--green); }
+.received-info { display: grid; gap: 3px; font-size: 12px; }
+.received-info > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.received-info small { color: var(--sub); font-size: 11px; }
 .settings-addresses { display: flex; flex-wrap: wrap; gap: 7px; }
 .text-field { width: 100%; border: 1px solid #d9e7df; border-radius: 7px; padding: 9px 10px; background: #f9fbfa; color: var(--text); }
 .modal { width: 390px; max-width: calc(100vw - 44px); border: 1px solid var(--line); padding: 19px; border-radius: 15px; color: var(--text); background: #fff; box-shadow: 0 20px 44px #19392b28; }

@@ -5,7 +5,8 @@
   });
   const api = {};
   for (const op of ['view', 'refresh', 'add', 'topology', 'chooseFiles', 'accept',
-    'decline', 'retry', 'reveal', 'rename', 'directory', 'copy', 'copyMessage', 'notificationSound']) {
+    'decline', 'retry', 'reveal', 'rename', 'directory', 'openDirectory', 'receivedFiles',
+    'clearReceived', 'uninstall', 'copy', 'copyMessage', 'notificationSound']) {
     api[op] = (...args) => call(op, ...args);
   }
   const grouped = snapshot => ({ ...snapshot, peers: groupDevices(snapshot.peers, snapshot) });

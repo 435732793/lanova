@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('xinglian', {
   accept: (peer, id, choose) => invoke('accept', peer, id, choose), decline: (peer, id) => invoke('decline', peer, id),
   retry: (peer, id) => invoke('retry', peer, id), reveal: (peer, id) => invoke('reveal', peer, id),
   rename: name => invoke('rename', name), directory: () => invoke('directory'), copy: address => invoke('copy', address),
+  openDirectory: () => invoke('open-directory'), uninstall: () => invoke('uninstall'),
+  receivedFiles: () => invoke('received-files'), clearReceived: selected => invoke('clear-received', selected),
   copyMessage: (peer, id) => invoke('copy-message', peer, id),
   notificationSound: enabled => invoke('notification-sound', enabled),
   onState: listener => { ipcRenderer.on('xl:state', (_event, state, alerts) => listener(state, alerts)); },

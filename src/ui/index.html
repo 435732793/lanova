@@ -46,5 +46,12 @@
       <div class="modal-actions"><button type="button" class="button secondary" data-action="close-dialog">取消</button><button class="button primary" id="connect" type="submit">连接设备</button></div>
     </form>
   </dialog>
+  <dialog id="cleanup-dialog" class="modal" aria-labelledby="cleanup-title" aria-describedby="cleanup-detail">
+    <form id="cleanup-form" method="dialog">
+      <h2 id="cleanup-title"></h2>
+      <p id="cleanup-detail"></p>
+      <div class="modal-actions"><button type="button" class="button secondary" data-action="cancel-cleanup" autofocus>取消</button><button class="button danger" type="submit">确认清理</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

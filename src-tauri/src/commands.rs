@@ -84,6 +84,13 @@ pub fn run(app: &App, op: &str, args: &[Value]) -> Result<Value> {
                 })?;
             }
         }
+        "openDirectory" => {
+            let folder = app.state.lock().unwrap().data["settings"]["downloadDir"].clone();
+            received::open_directory(Path::new(string(&folder)?))?;
+        }
+        "receivedFiles" => return Ok(received::list(app)),
+        "clearReceived" => return received::clear(app, arg(0).as_array().context("文件列表无效")?),
+        "uninstall" => received::uninstall()?,
         "chooseFiles" => {
             if let Some(paths) = FileDialog::new().pick_files() {
                 files(app, text(0)?, paths)?;
@@ -163,15 +170,7 @@ pub fn run(app: &App, op: &str, args: &[Value]) -> Result<Value> {
         }
         "reveal" => {
             let item = app.item(text(0)?, text(1)?)?;
-            let path = string(&item["savedPath"])?;
-            #[cfg(windows)]
-            std::process::Command::new("explorer.exe")
-                .arg(format!("/select,{path}"))
-                .spawn()?;
-            #[cfg(not(windows))]
-            std::process::Command::new("/usr/bin/open")
-                .args(["-R", path])
-                .spawn()?;
+            received::reveal(received::locate(&item)?)?;
         }
         _ => bail!("不支持该操作"),
     }

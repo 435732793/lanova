@@ -1,7 +1,9 @@
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const { app, BrowserWindow, Menu, dialog, shell, clipboard, ipcMain, Notification } = require('electron');
 const { LanService } = require('./service.cjs');
 const { machineKey } = require('./devices.cjs');
+const received = require('./received.cjs');
 const appIcon = path.join(__dirname, '..', 'assets', 'icon.png');
 
 let mainWindow;
@@ -121,9 +123,19 @@ function installHandlers() {
   });
   handle('decline', (peer, id) => service.decline(peer, id));
   handle('retry', (peer, id) => service.retry(peer, id));
-  handle('reveal', (peer, id) => {
-    const item = service.find(peer, id);
-    if (item?.savedPath) shell.showItemInFolder(item.savedPath);
+  handle('reveal', (peer, id) => shell.showItemInFolder(received.locate(service.find(peer, id))));
+  handle('received-files', () => received.list(service.data.threads));
+  handle('clear-received', selected => received.clear(service, selected));
+  handle('open-directory', async () => {
+    const directory = service.data.settings.downloadDir;
+    await fs.mkdir(directory, { recursive: true });
+    const error = await shell.openPath(directory);
+    if (error) throw new Error(`无法打开接收目录：${error}`);
+  });
+  handle('uninstall', async () => {
+    if (process.platform === 'win32') return shell.openExternal('ms-settings:appsfeatures');
+    if (!app.isPackaged || process.platform !== 'darwin') throw new Error('请在已安装的星联应用中使用手动卸载');
+    shell.showItemInFolder(path.resolve(process.execPath, '../../..'));
   });
   handle('rename', name => service.setName(name));
   handle('notification-sound', enabled => service.setNotificationSound(enabled));

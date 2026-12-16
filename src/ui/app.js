@@ -21,6 +21,7 @@ const paths = {
   check: '<path d="m5 12 4 4L19 6"/>',
   file: '<path d="M7 3h6l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M13 3v5h5m-9 5h6m-6 4h6"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/>',
   download: '<path d="M12 3v12m-4-4 4 4 4-4m-12 5v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',
@@ -47,6 +48,15 @@ let refreshing = false;
 let connecting = false;
 let routeTarget;
 let routeAttempt;
+let receivedFiles = [];
+let receivedSort = 'newest';
+let receivedRequest = 0;
+let receivedLoading = false;
+let receivedError = '';
+let receivedHistory;
+let clearingFiles = false;
+let cleanupTargets = [];
+const receivedSelection = new Set();
 
 for (const slot of document.querySelectorAll('[data-icon]')) slot.innerHTML = icon(slot.dataset.icon);
 
@@ -286,6 +296,7 @@ const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digi
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', weekday: 'short' });
 
 function statusOf(item) {
+  if (item.fileRemoved) return '本地文件已清理';
   return { sending: '正在发送', sent: '已送达', offered: item.direction === 'in' ? '待接收' : '等待对方接收', downloading: '正在接收', complete: '已完成', declined: item.direction === 'in' ? '已拒绝' : '对方已拒绝', failed: item.direction === 'in' ? '接收失败' : '发送失败' }[item.status] || '';
 }
 
@@ -489,23 +500,127 @@ function showTopology() {
   workspace.querySelector('.topology-body').scrollTop = scroll;
 }
 
+const receivedTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+const fileOrder = new Intl.Collator('zh-CN', { numeric: true });
+const receivedKey = file => JSON.stringify([file.peerId, file.id, file.version.modified, file.version.created]);
+const totalBytes = files => files.reduce((sum, file) => sum + file.size, 0);
+
+function updateCleanupControls() {
+  const unavailable = receivedLoading || clearingFiles || Boolean(receivedError);
+  const count = receivedSelection.size;
+  $('received-select-all').disabled = unavailable || !receivedFiles.length;
+  $('received-select-all').checked = count > 0 && count === receivedFiles.length;
+  $('received-select-all').indeterminate = count > 0 && count < receivedFiles.length;
+  $('clear-selected').disabled = unavailable || !count;
+  $('clear-selected').textContent = count ? `清理所选（${count}）` : '清理所选';
+  $('clear-all').disabled = unavailable || !receivedFiles.length;
+  $('refresh-received').disabled = receivedLoading || clearingFiles;
+}
+
+function showReceivedFiles() {
+  if (page !== 'settings' || !$('received-files')) return;
+  const unavailable = receivedLoading || clearingFiles || Boolean(receivedError);
+  const files = [...receivedFiles].sort((a, b) => {
+    if (receivedSort === 'largest') return b.size - a.size || b.at - a.at;
+    if (receivedSort === 'smallest') return a.size - b.size || b.at - a.at;
+    if (receivedSort === 'name') return fileOrder.compare(a.name, b.name) || b.at - a.at;
+    if (receivedSort === 'oldest') return a.at - b.at;
+    return b.at - a.at;
+  });
+  $('received-total').textContent = receivedError || (clearingFiles ? '正在清理…' : receivedLoading ? '正在统计…' :
+    `总占用 ${sizeOf(totalBytes(files))} · ${files.length} 个文件`);
+  update($('received-files'), files.map(file => {
+    const key = safe(receivedKey(file));
+    return `<li class="received-row">
+      <input type="checkbox" data-received-key="${key}" aria-label="选择 ${safe(file.name)}"${unavailable ? ' disabled' : ''}>
+      <div class="received-info"><strong title="${safe(file.name)}">${safe(file.name)}</strong><small title="${safe(file.path)}">${safe(file.path)}</small>
+        <small>${sizeOf(file.size)} · ${receivedTime.format(file.at)}</small></div>
+      <button class="icon-button" data-action="reveal" data-peer="${safe(file.peerId)}" data-item="${safe(file.id)}" title="显示文件" aria-label="显示 ${safe(file.name)}">${icon('folder')}</button>
+    </li>`;
+  }).join(''));
+  for (const box of $('received-files').querySelectorAll('input')) box.checked = receivedSelection.has(box.dataset.receivedKey);
+  $('received-empty').hidden = files.length > 0 || unavailable;
+  updateCleanupControls();
+}
+
+async function loadReceivedFiles() {
+  const request = ++receivedRequest;
+  receivedLoading = true;
+  receivedError = '';
+  showReceivedFiles();
+  try {
+    const files = await api.receivedFiles();
+    if (request !== receivedRequest) return;
+    receivedFiles = files;
+    const keys = new Set(files.map(receivedKey));
+    for (const key of receivedSelection) if (!keys.has(key)) receivedSelection.delete(key);
+  } catch (error) {
+    if (request === receivedRequest) receivedError = error.message;
+  } finally {
+    if (request === receivedRequest) {
+      receivedLoading = false;
+      showReceivedFiles();
+    }
+  }
+}
+
+function confirmCleanup(all) {
+  cleanupTargets = all ? receivedFiles : receivedFiles.filter(file => receivedSelection.has(receivedKey(file)));
+  if (!cleanupTargets.length || clearingFiles) return;
+  $('cleanup-title').textContent = all ? '清理全部接收文件' : '清理所选接收文件';
+  $('cleanup-detail').textContent = `将永久删除 ${cleanupTargets.length} 个文件（${sizeOf(totalBytes(cleanupTargets))}）。传输记录会保留。`;
+  $('cleanup-dialog').showModal();
+}
+
+async function clearReceivedFiles() {
+  if (clearingFiles || !cleanupTargets.length) return;
+  const targets = cleanupTargets.map(({ peerId, id, version }) => ({ peerId, id, version }));
+  $('cleanup-dialog').close();
+  clearingFiles = true;
+  showReceivedFiles();
+  await act(async () => {
+    const { removed, bytes, skipped } = await api.clearReceived(targets);
+    const summary = `已清理 ${removed} 个文件，释放 ${sizeOf(bytes)}`;
+    notice(skipped ? `${summary}。${skipped} 个文件已变化或无法删除。` : summary, Boolean(skipped));
+  });
+  clearingFiles = false;
+  await loadReceivedFiles();
+}
+
 function showSettings() {
   if (viewKey !== 'settings') {
     viewKey = 'settings';
-    update(workspace, `${head('设置', '管理本机、消息提醒和接收目录。')}
+    receivedHistory = undefined;
+    receivedSelection.clear();
+    update(workspace, `${head('设置', '管理本机、消息提醒和接收文件。')}
       <div class="settings-body"><section id="my-profile" class="my-profile"></section><section class="settings-card"><div class="settings-heading"><i>${icon('laptop')}</i><h3>设备名称</h3></div>
         <p>其他星联设备将看到此名称。</p><form id="rename-form" class="name-form"><input id="device-name" type="text" maxlength="48" required aria-label="设备名称" autocomplete="off" class="text-field"><button class="button primary" type="submit">保存</button></form></section>
       <section class="settings-card"><div class="settings-heading"><i>${icon('folder')}</i><h3>默认接收目录</h3></div>
-        <p>点击接收后，文件将保存到此目录。</p><div class="directory-row"><span id="directory-path"></span><button class="button secondary" data-action="directory">更改目录</button></div></section>
+        <p>点击接收后，文件将保存到此目录。</p><div class="directory-row"><span id="directory-path"></span><button class="button secondary" data-action="open-directory">${icon('folder')}打开目录</button><button class="button secondary" data-action="directory">更改目录</button></div></section>
+      <section class="settings-card"><div class="settings-heading"><i>${icon('file')}</i><h3>传输文件管理</h3></div>
+        <p>管理星联已接收的本地文件，包括另存为的文件。</p>
+        <div class="received-toolbar"><strong id="received-total" role="status"></strong><div class="received-sort">
+          <select class="text-field" id="received-sort" aria-label="文件排序"><option value="newest">最新优先</option><option value="oldest">最早优先</option><option value="largest">从大到小</option><option value="smallest">从小到大</option><option value="name">按文件名</option></select>
+          <button class="icon-button" id="refresh-received" data-action="refresh-received" title="刷新文件列表" aria-label="刷新文件列表">${icon('refresh')}</button></div></div>
+        <div class="received-toolbar received-actions"><label><input type="checkbox" id="received-select-all">全选</label><div>
+          <button class="button secondary small" id="clear-selected" data-action="clear-selected">清理所选</button>
+          <button class="button danger small" id="clear-all" data-action="clear-all">一键清理</button></div></div>
+        <ul class="received-files" id="received-files" aria-label="本地接收文件"></ul><p id="received-empty" hidden>暂无可清理的接收文件。</p></section>
       <section class="settings-card setting-toggle"><div><div class="settings-heading"><i>${icon('bell')}</i><h3><label for="notification-sound">消息提示音</label></h3></div>
         <p id="notification-sound-help">收到消息或文件时播放提示音。</p></div><input type="checkbox" role="switch" class="switch" id="notification-sound" aria-describedby="notification-sound-help"></section>
-      <section class="settings-card"><div class="settings-heading"><i>${icon('network')}</i><h3>本机连接地址</h3></div><p>对方可以用下方地址手动连接本机。</p><div id="all-addresses" class="settings-addresses"></div></section></div>`);
+      <section class="settings-card"><div class="settings-heading"><i>${icon('network')}</i><h3>本机连接地址</h3></div><p>对方可以用下方地址手动连接本机。</p><div id="all-addresses" class="settings-addresses"></div></section>
+      <section class="settings-card setting-toggle"><div><div class="settings-heading"><i>${icon('trash')}</i><h3>卸载星联</h3></div>
+        <p>${state.self.platform === 'win32' ? '打开 Windows 已安装的应用，在列表中卸载星联。' : '在 Finder 中定位星联，退出应用后将其移到废纸篓。'}</p></div>
+        <button class="button danger" data-action="uninstall">手动卸载</button></section></div>`);
     $('device-name').value = state.settings.name;
+    $('received-sort').value = receivedSort;
   }
   let sent = 0, received = 0, files = 0;
-  for (const rows of Object.values(state.threads)) {
+  const localFiles = [];
+  for (const [peer, rows] of Object.entries(state.threads)) {
     for (const item of rows) {
       if (item.type === 'file' && item.status === 'complete') files++;
+      if (item.saved) localFiles.push([peer, item.id]);
       if (item.type !== 'text' || item.status !== 'sent') continue;
       if (item.direction === 'in') received++;
       else sent++;
@@ -519,6 +634,11 @@ function showSettings() {
   $('directory-path').textContent = state.settings.downloadDir;
   $('notification-sound').checked = state.settings.notificationSound;
   update($('all-addresses'), state.addresses.length ? state.addresses.map(addressRow).join('') : '<p>当前没有可用的局域网地址。</p>');
+  const history = JSON.stringify(localFiles);
+  if (receivedHistory !== history) {
+    receivedHistory = history;
+    if (!clearingFiles) void loadReceivedFiles();
+  }
 }
 
 function render() {
@@ -627,6 +747,12 @@ const actions = {
   retry: node => act(() => api.retry(node.dataset.peer, node.dataset.item)),
   reveal: node => act(() => api.reveal(node.dataset.peer, node.dataset.item)),
   directory: () => act(() => api.directory()),
+  'open-directory': () => act(() => api.openDirectory()),
+  uninstall: () => act(() => api.uninstall()),
+  'refresh-received': loadReceivedFiles,
+  'clear-selected': () => confirmCleanup(false),
+  'clear-all': () => confirmCleanup(true),
+  'cancel-cleanup': () => $('cleanup-dialog').close(),
 };
 
 document.addEventListener('click', event => {
@@ -659,6 +785,8 @@ document.addEventListener('submit', event => {
     });
   } else if (event.target.id === 'compose') {
     void submitDraft(selected);
+  } else if (event.target.id === 'cleanup-form') {
+    void clearReceivedFiles();
   } else if (event.target.id === 'rename-form') {
     void act(async () => {
       await api.rename($('device-name').value);
@@ -681,6 +809,21 @@ document.addEventListener('input', event => {
 document.addEventListener('change', event => {
   const toggle = event.target;
   if (toggle.id === 'route-target') return void probeRoute(toggle.value);
+  if (toggle.id === 'received-sort') {
+    receivedSort = toggle.value;
+    return showReceivedFiles();
+  }
+  if (toggle.id === 'received-select-all') {
+    receivedSelection.clear();
+    if (toggle.checked) for (const file of receivedFiles) receivedSelection.add(receivedKey(file));
+    return showReceivedFiles();
+  }
+  if (toggle.dataset.receivedKey) {
+    const key = toggle.dataset.receivedKey;
+    if (toggle.checked) receivedSelection.add(key);
+    else receivedSelection.delete(key);
+    return updateCleanupControls();
+  }
   if (toggle.id !== 'notification-sound') return;
   const enabled = toggle.checked;
   toggle.disabled = true;
@@ -710,7 +853,7 @@ document.addEventListener('paste', event => {
 });
 
 document.addEventListener('keydown', event => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !$('add-dialog').open) {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
     event.preventDefault();
     $('search').focus();
     $('search').select();

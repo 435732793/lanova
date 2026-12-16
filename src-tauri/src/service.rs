@@ -376,8 +376,9 @@ impl App {
             self.edit(|d| {
                 let it = row(d, peer, id)?;
                 match result {
-                    Ok(path) => {
+                    Ok((path, version)) => {
                         it["savedPath"] = json!(path);
+                        it["savedVersion"] = version;
                         it["status"] = json!("complete");
                         it["receipt"] = json!("complete");
                     }
@@ -394,7 +395,12 @@ impl App {
         }
         Ok(())
     }
-    fn download(&self, peer: &Value, item: &Value, dir: Option<PathBuf>) -> Result<PathBuf> {
+    fn download(
+        &self,
+        peer: &Value,
+        item: &Value,
+        dir: Option<PathBuf>,
+    ) -> Result<(PathBuf, Value)> {
         let folder = match dir {
             Some(d) => d,
             None => PathBuf::from(string(
@@ -438,7 +444,11 @@ impl App {
                 folder.join(format!("{base} ({n}){}", &name[base.len()..]))
             };
             match tmp.persist_noclobber(&path) {
-                Ok(_) => return Ok(path),
+                Ok(file) => {
+                    drop(file);
+                    let version = received::version(&fs::symlink_metadata(&path)?);
+                    return Ok((path, version));
+                }
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => tmp = e.file,
                 Err(e) => return Err(e.into()),
             }

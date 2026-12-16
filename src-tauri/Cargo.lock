@@ -4618,6 +4618,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "uuid",
+ "windows",
 ]
 
 [[package]]

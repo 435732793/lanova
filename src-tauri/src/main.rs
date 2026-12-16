@@ -2,6 +2,7 @@
 mod commands;
 mod discovery;
 mod net;
+mod received;
 mod service;
 use anyhow::{bail, ensure, Context, Result};
 use net::{Tls, PORT};
@@ -180,7 +181,13 @@ impl App {
                 let saved = row["savedPath"].is_string();
                 row["saved"] = json!(saved);
                 row["progress"] = json!(state.progress.get(row["id"].as_str().unwrap_or("")));
-                for key in ["source", "sourceTime", "savedPath", "receipt"] {
+                for key in [
+                    "source",
+                    "sourceTime",
+                    "savedPath",
+                    "savedVersion",
+                    "receipt",
+                ] {
                     row.as_object_mut().unwrap().remove(key);
                 }
             }
@@ -311,8 +318,22 @@ mod tests {
         assert_eq!(rows[2]["text"], "旧版");
         let id = string(&rows[3]["id"])?;
         app.accept(&peer, id, None, false)?;
-        assert_eq!(fs::read(temp.path().join("测试 (1).bin"))?, bytes);
+        let received_path = temp.path().join("测试 (1).bin");
+        assert_eq!(fs::read(&received_path)?, bytes);
         assert_eq!(app.item(&peer, id)?["status"], "complete");
+        let list = commands::run(&app, "receivedFiles", &[])?;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["name"], "测试 (1).bin");
+        assert_eq!(list[0]["size"], bytes.len());
+        let original = app.item(&peer, id)?;
+        assert_eq!(received::locate(&original)?, received_path);
+        assert_eq!(commands::run(&app, "clearReceived", &[list])?["removed"], 1);
+        assert!(!received_path.exists());
+        assert!(temp.path().join("测试.bin").exists());
+        assert!(received::locate(&original).is_err());
+        let cleaned = app.snapshot();
+        assert_eq!(cleaned["threads"][&peer][3]["fileRemoved"], true);
+        assert_eq!(cleaned["threads"][&peer][3]["saved"], false);
         drop(child.stdin.take());
         assert!(child.wait()?.success());
         let imported = App::load(

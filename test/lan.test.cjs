@@ -7,6 +7,7 @@ const path = require('node:path');
 const { LanService } = require('../src/service.cjs');
 const { request } = require('../src/transport.cjs');
 const { interfaces, fileNameOf } = require('../src/protocol.cjs');
+const received = require('../src/received.cjs');
 
 const root = () => fs.mkdtemp(path.join(os.tmpdir(), 'xinglian-test-'));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -87,7 +88,8 @@ test('manual connection, two-way messages, save collision, declining, retry and 
   await fs.writeFile(emptyFile, '');
   await mac.offerFiles(winId, [emptyFile, emptyFile]);
   const [empty, declined] = win.thread(mac.id).slice(-2);
-  await win.accept(mac.id, empty.id);
+  const saveAs = path.join(directory, '另存为');
+  await win.accept(mac.id, empty.id, saveAs);
   assert.equal((await fs.stat(empty.savedPath)).size, 0);
   await win.decline(mac.id, declined.id);
   assert.equal(mac.find(winId, declined.id).status, 'declined');
@@ -105,6 +107,22 @@ test('manual connection, two-way messages, save collision, declining, retry and 
   await mac.retry(winId, failed.id);
   assert.equal(failed.status, 'sent');
   assert.equal(win.thread(mac.id).filter(item => item.id === failed.id).length, 1);
+
+  const saved = received.list(win.data.threads);
+  assert.equal(saved.length, 2);
+  const collision = saved.find(entry => entry.id === file.id);
+  const zeroBytes = saved.find(entry => entry.id === empty.id);
+  assert.equal(collision.name, '会议纪要 📎 (1).bin');
+  assert.equal(collision.size, contents.length);
+  assert.equal(path.dirname(zeroBytes.path), saveAs);
+  assert.equal(received.locate(win.find(mac.id, file.id)), file.savedPath);
+  assert.deepEqual(received.clear(win, [zeroBytes]), { removed: 1, bytes: 0, skipped: 0 });
+  assert.equal(win.find(mac.id, empty.id).fileRemoved, true);
+  await assert.rejects(fs.access(zeroBytes.path), { code: 'ENOENT' });
+  await fs.writeFile(collision.path, '后来放入的文件');
+  assert.deepEqual(received.clear(win, [collision]), { removed: 0, bytes: 0, skipped: 1 });
+  assert.equal(await fs.readFile(collision.path, 'utf8'), '后来放入的文件');
+  assert.equal(await fs.readFile(path.join(downloads, path.basename(source)), 'utf8'), '已有文件');
   assert.equal(fileNameOf('../CON.txt'), '.._CON.txt');
   assert.equal(fileNameOf('CON.txt'), '_CON.txt');
 });
