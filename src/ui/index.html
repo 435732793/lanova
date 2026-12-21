@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>星联</title>
   <link rel="icon" type="image/png" href="../../assets/icon.png">
@@ -35,6 +35,12 @@
     <main class="workspace" id="workspace" aria-label="工作区"></main>
   </div>
   <div class="toast-stack" id="toasts" role="status" aria-live="polite"></div>
+  <dialog id="media-dialog" aria-labelledby="media-name">
+    <header><strong id="media-name"></strong><small id="media-size"></small>
+      <button type="button" class="icon-button" data-action="close-preview" aria-label="关闭预览" autofocus><i data-icon="close"></i></button>
+    </header>
+    <div id="media-stage" role="status"></div>
+  </dialog>
   <dialog id="add-dialog" class="modal">
     <form id="add-form" method="dialog">
       <div class="modal-head"><span class="modal-icon"><i data-icon="network"></i></span><button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭"><i data-icon="close"></i></button></div>

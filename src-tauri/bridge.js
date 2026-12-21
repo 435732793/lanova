@@ -5,7 +5,7 @@
   });
   const api = {};
   for (const op of ['view', 'refresh', 'add', 'topology', 'chooseFiles', 'accept',
-    'decline', 'retry', 'reveal', 'rename', 'directory', 'openDirectory', 'receivedFiles',
+    'decline', 'retry', 'previewChunk', 'reveal', 'rename', 'directory', 'openDirectory', 'receivedFiles',
     'clearReceived', 'uninstall', 'copy', 'copyMessage', 'notificationSound']) {
     api[op] = (...args) => call(op, ...args);
   }

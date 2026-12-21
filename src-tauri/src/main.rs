@@ -178,6 +178,17 @@ impl App {
         let mut threads = state.data["threads"].clone();
         for rows in threads.as_object_mut().unwrap().values_mut() {
             for row in rows.as_array_mut().unwrap() {
+                if row["source"].is_string()
+                    && matches!(row["status"].as_str(), Some("complete" | "declined"))
+                    && row["textAttachment"] != true
+                    && row["source"]
+                        == json!(self
+                            .dir
+                            .join("clipboard-files")
+                            .join(row["id"].as_str().unwrap_or("")))
+                {
+                    row["sourceReleased"] = json!(true);
+                }
                 let saved = row["savedPath"].is_string();
                 row["saved"] = json!(saved);
                 row["progress"] = json!(state.progress.get(row["id"].as_str().unwrap_or("")));

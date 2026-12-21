@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [{"title":"星联","width":1220,"height":800,"minWidth":820,"minHeight":620}],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; form-action 'none'; base-uri 'none'",
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; media-src 'self' blob:; img-src 'self' data: blob:; form-action 'none'; base-uri 'none'",
       "capabilities": [{"identifier":"main","windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}]
     }
   },

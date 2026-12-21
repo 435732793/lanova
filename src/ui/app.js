@@ -1,6 +1,8 @@
 'use strict';
 
 const paths = {
+  picture: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-4 3 2 4-5 5 6"/>',
+  play: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/>',
   pin: '<path d="M14 3l7 7-3 1-4 5v3l-9-9h3l5-4zM3 21l6-6"/>',
   chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.6-3.4A8.5 8.5 0 1 1 21 11.5Z"/><path d="M9 11.5h.01m3.5 0h.01m3.5 0h.01" stroke-width="2.7"/>',
   transfer: '<path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/>',
@@ -304,13 +306,118 @@ function copyMessageButton(peerId, id) {
   return `<button class="icon-button copy-message" type="button" data-action="copy-message" data-peer="${safe(peerId)}" data-item="${safe(id)}" title="复制整条消息" aria-label="复制整条消息">${icon('copy')}</button>`;
 }
 
+const mediaTypes = new Map(Object.entries({
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+  webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif',
+  mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4',
+  aac: 'audio/aac', flac: 'audio/flac',
+}));
+
+function mediaType(file) {
+  return mediaTypes.get(/\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase()) ||
+    (file instanceof File && [...mediaTypes.values()].includes(file.type) ? file.type : '');
+}
+
+function previewButton(file, data, thumbnail = '') {
+  const type = mediaType(file);
+  if (!type) return '';
+  const label = type.startsWith('image/') ? '预览' : '播放';
+  return `<button type="button" class="media-button" data-action="preview" ${data}
+    title="${label} ${safe(file.name)}" aria-label="${label} ${safe(file.name)}">${thumbnail
+      ? `<img class="draft-preview" src="${safe(thumbnail)}" alt="">`
+      : icon(label === '预览' ? 'picture' : 'play') + label}</button>`;
+}
+
+const viewer = $('media-dialog');
+const stage = $('media-stage');
+let previewUrl;
+let previewRequest = 0;
+
+function releasePreview() {
+  previewRequest++;
+  const player = stage.querySelector('audio,video');
+  if (player) {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+  }
+  stage.replaceChildren();
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+}
+
+viewer.addEventListener('close', () => {
+  if (!viewer.open) releasePreview();
+});
+viewer.addEventListener('click', event => {
+  if (event.target === viewer || event.target === stage) viewer.close();
+});
+
+async function showPreview({ dataset: { peer, item, index } }) {
+  const draft = index !== undefined;
+  const file = draft ? drafts.get(selected)?.files[index]?.file :
+    state.threads[peer]?.find(row => row.id === item);
+  if (!file || !mediaType(file)) return notice('文件已不可用', true);
+  const type = mediaType(file);
+  const kind = type.split('/')[0];
+  releasePreview();
+  const request = previewRequest;
+  const active = () => viewer.open && request === previewRequest;
+  $('media-name').textContent = file.name;
+  $('media-size').textContent = sizeOf(file.size);
+  viewer.dataset.kind = kind;
+  stage.textContent = '正在加载…';
+  viewer.showModal();
+  if (!file.size || file.size > 64 * 1024 * 1024) {
+    stage.textContent = file.size ? '仅支持预览 64 MB 以内的文件' : '文件为空，无法预览';
+    return;
+  }
+  try {
+    const parts = [];
+    if (!draft) {
+      let offset = 0;
+      while (offset < file.size) {
+        const encoded = await api.previewChunk(peer, item, offset);
+        if (!active()) return;
+        const raw = atob(encoded);
+        if (!raw.length || offset + raw.length > file.size) throw new Error('文件大小不匹配');
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        parts.push(bytes);
+        offset += bytes.length;
+        stage.textContent = `正在加载 ${Math.floor(offset / file.size * 100)}%`;
+      }
+    }
+    const media = document.createElement(kind === 'image' ? 'img' : kind);
+    if (kind === 'image') {
+      media.alt = file.name;
+      media.title = '点击切换原始尺寸与适应窗口';
+      media.onclick = () => media.classList.toggle('original');
+    } else {
+      media.controls = true;
+      media.playsInline = true;
+    }
+    media.onerror = () => {
+      if (active()) stage.textContent = '无法预览，文件可能已损坏或当前系统不支持此格式';
+    };
+    previewUrl = URL.createObjectURL(draft ? file : new Blob(parts, { type }));
+    media.src = previewUrl;
+    stage.replaceChildren(media);
+    if (kind !== 'image') void media.play().catch(() => {});
+  } catch {
+    if (active()) stage.textContent = '无法读取文件，请检查文件是否已移动、修改或删除';
+  }
+}
+
 function fileControls(peerId, item) {
-  const data = `data-peer="${peerId}" data-item="${item.id}"`;
+  const data = `data-peer="${safe(peerId)}" data-item="${safe(item.id)}"`;
+  const preview = (item.direction === 'out' && !item.sourceReleased) || item.saved ? previewButton(item, data) : '';
   const copy = item.textAttachment && (item.direction === 'out' || item.saved) ? copyMessageButton(peerId, item.id) : '';
   if (item.direction === 'in' && item.status === 'offered') return `<div class="file-actions"><button class="button primary small" data-action="accept" ${data}>${icon('download')}接收</button><button class="button secondary small" data-action="save-as" ${data}>另存为</button><button class="link-button" data-action="decline" ${data}>拒绝</button></div>`;
-  if (item.status === 'failed') return `<div class="file-actions"><button class="button secondary small" data-action="retry" ${data}>重试</button>${item.direction === 'in' ? `<button class="button secondary small" data-action="save-as" ${data}>另存为</button><button class="link-button" data-action="decline" ${data}>拒绝</button>` : ''}${copy}</div>`;
-  if (item.saved) return `<div class="file-actions"><button class="button secondary small" data-action="reveal" ${data}>${icon('folder')}显示文件</button>${copy}</div>`;
-  return copy ? `<div class="file-actions">${copy}</div>` : '';
+  if (item.status === 'failed') return `<div class="file-actions"><button class="button secondary small" data-action="retry" ${data}>重试</button>${item.direction === 'in' ? `<button class="button secondary small" data-action="save-as" ${data}>另存为</button><button class="link-button" data-action="decline" ${data}>拒绝</button>` : ''}${preview}${copy}</div>`;
+  if (item.saved) return `<div class="file-actions"><button class="button secondary small" data-action="reveal" ${data}>${icon('folder')}显示文件</button>${preview}${copy}</div>`;
+  return preview || copy ? `<div class="file-actions">${preview}${copy}</div>` : '';
 }
 
 function fileCard(peerId, item, extra = '') {
@@ -330,7 +437,7 @@ function drawComposer(peer) {
   const list = $('draft-files');
   list.hidden = draft.files.length === 0;
   update(list, draft.files.map(({ file, preview }, index) => `<li class="draft-file">
-    ${preview ? `<img class="draft-preview" src="${safe(preview)}" alt="">` : `<span class="file-icon">${icon('file')}</span>`}
+    ${previewButton(file, `data-index="${index}"`, preview) || `<span class="file-icon">${icon('file')}</span>`}
     <span class="file-info"><strong title="${safe(file.name)}">${safe(file.name)}</strong><small>${sizeOf(file.size)}</small></span>
     <button class="icon-button" type="button" data-action="remove-paste" data-index="${index}" aria-label="移除 ${safe(file.name)}" ${draft.sending ? 'disabled' : ''}>${icon('close')}</button>
   </li>`).join(''));
@@ -535,7 +642,8 @@ function showReceivedFiles() {
       <input type="checkbox" data-received-key="${key}" aria-label="选择 ${safe(file.name)}"${unavailable ? ' disabled' : ''}>
       <div class="received-info"><strong title="${safe(file.name)}">${safe(file.name)}</strong><small title="${safe(file.path)}">${safe(file.path)}</small>
         <small>${sizeOf(file.size)} · ${receivedTime.format(file.at)}</small></div>
-      <button class="icon-button" data-action="reveal" data-peer="${safe(file.peerId)}" data-item="${safe(file.id)}" title="显示文件" aria-label="显示 ${safe(file.name)}">${icon('folder')}</button>
+      <div class="action-row">${previewButton(file, `data-peer="${safe(file.peerId)}" data-item="${safe(file.id)}"`)}
+      <button class="icon-button" data-action="reveal" data-peer="${safe(file.peerId)}" data-item="${safe(file.id)}" title="显示文件" aria-label="显示 ${safe(file.name)}">${icon('folder')}</button></div>
     </li>`;
   }).join(''));
   for (const box of $('received-files').querySelectorAll('input')) box.checked = receivedSelection.has(box.dataset.receivedKey);
@@ -745,6 +853,8 @@ const actions = {
   'save-as': node => act(() => api.accept(node.dataset.peer, node.dataset.item, true)),
   decline: node => act(() => api.decline(node.dataset.peer, node.dataset.item)),
   retry: node => act(() => api.retry(node.dataset.peer, node.dataset.item)),
+  preview: showPreview,
+  'close-preview': () => viewer.close(),
   reveal: node => act(() => api.reveal(node.dataset.peer, node.dataset.item)),
   directory: () => act(() => api.directory()),
   'open-directory': () => act(() => api.openDirectory()),
@@ -846,7 +956,7 @@ document.addEventListener('paste', event => {
   const draft = draftFor(selected);
   if (draft.sending) return;
   for (const file of event.clipboardData.files) {
-    const preview = /^image\/(png|jpe?g|webp|gif)$/.test(file.type) ? URL.createObjectURL(file) : '';
+    const preview = mediaType(file).startsWith('image/') && file.size <= 64 * 1024 * 1024 ? URL.createObjectURL(file) : '';
     draft.files.push({ file, preview });
   }
   updateComposer(selected);

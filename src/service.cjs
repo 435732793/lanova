@@ -100,6 +100,8 @@ class LanService extends EventEmitter {
   snapshot() {
     const threads = Object.fromEntries(Object.entries(this.data.threads).map(([peerId, entries]) => [peerId, entries.map(item => {
       const { source, sourceTime, savedPath, savedVersion, receipt, ...display } = item;
+      if (source && ['complete', 'declined'].includes(item.status) && !item.textAttachment &&
+          source === path.join(this.clipboardDir, item.id)) display.sourceReleased = true;
       return { ...display, saved: Boolean(savedPath), progress: this.progress.get(item.id) ?? null };
     })]));
     return {

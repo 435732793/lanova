@@ -123,6 +123,7 @@ function installHandlers() {
   });
   handle('decline', (peer, id) => service.decline(peer, id));
   handle('retry', (peer, id) => service.retry(peer, id));
+  handle('previewChunk', (peer, id, offset) => require('./media.cjs').previewChunk(service.find(peer, id), offset));
   handle('reveal', (peer, id) => shell.showItemInFolder(received.locate(service.find(peer, id))));
   handle('received-files', () => received.list(service.data.threads));
   handle('clear-received', selected => received.clear(service, selected));

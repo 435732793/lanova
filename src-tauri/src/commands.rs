@@ -168,6 +168,10 @@ pub fn run(app: &App, op: &str, args: &[Value]) -> Result<Value> {
             };
             arboard::Clipboard::new()?.set_text(content)?;
         }
+        "previewChunk" => {
+            let item = app.item(text(0)?, text(1)?)?;
+            return preview_chunk(&item, arg(2).as_u64().context("预览位置无效")?);
+        }
         "reveal" => {
             let item = app.item(text(0)?, text(1)?)?;
             received::reveal(received::locate(&item)?)?;
@@ -175,4 +179,63 @@ pub fn run(app: &App, op: &str, args: &[Value]) -> Result<Value> {
         _ => bail!("不支持该操作"),
     }
     Ok(Value::Null)
+}
+
+fn preview_chunk(item: &Value, offset: u64) -> Result<Value> {
+    use std::io::{Read, Seek, SeekFrom};
+    let ext = string(&item["name"])?
+        .rsplit_once('.')
+        .context("无文件扩展名")?
+        .1
+        .to_ascii_lowercase();
+    let formats = "png jpg jpeg gif webp bmp avif mp4 m4v webm mov mp3 wav ogg m4a aac flac";
+    ensure!(
+        item["type"] == "file" && formats.split_whitespace().any(|x| x == ext),
+        "不支持预览此文件"
+    );
+    let size = item["size"].as_u64().context("文件大小无效")?;
+    ensure!(
+        offset < size && size <= 64 * 1024 * 1024,
+        "预览文件大小或位置无效"
+    );
+    let outgoing = item["direction"] == "out";
+    let path = if outgoing {
+        Path::new(string(&item["source"])?)
+    } else {
+        received::locate(item)?
+    };
+    let mut file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    ensure!(meta.is_file() && meta.len() == size, "文件已更改");
+    if outgoing {
+        let modified = service::modified(&meta)?.as_f64().context("文件时间无效")?;
+        ensure!(
+            (modified - item["sourceTime"].as_f64().unwrap_or(-1.)).abs() < 0.001,
+            "原文件已变更"
+        );
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![0; (size - offset).min(1024 * 1024) as usize];
+    file.read_exact(&mut bytes)?;
+    Ok(Value::String(STANDARD.encode(bytes)))
+}
+
+#[test]
+fn local_media_preview() -> Result<()> {
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(b"test")?;
+    let mut item = file_item(file.path(), Uuid::new_v4(), "song.MP3")?;
+    assert_eq!(preview_chunk(&item, 1)?, "ZXN0");
+    assert!(preview_chunk(&item, 4).is_err());
+    item["sourceTime"] = json!(0);
+    assert!(preview_chunk(&item, 0).is_err());
+    item["direction"] = json!("in");
+    item["savedPath"] = json!(file.path());
+    item["savedVersion"] = received::version(&file.as_file().metadata()?);
+    assert!(preview_chunk(&item, 0).is_err());
+    item["status"] = json!("complete");
+    assert_eq!(preview_chunk(&item, 0)?, "dGVzdA==");
+    item["name"] = json!("doc.html");
+    assert!(preview_chunk(&item, 0).is_err());
+    Ok(())
 }

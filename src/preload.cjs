@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('xinglian', {
   retry: (peer, id) => invoke('retry', peer, id), reveal: (peer, id) => invoke('reveal', peer, id),
   rename: name => invoke('rename', name), directory: () => invoke('directory'), copy: address => invoke('copy', address),
   openDirectory: () => invoke('open-directory'), uninstall: () => invoke('uninstall'),
+  previewChunk: (peer, id, offset) => invoke('previewChunk', peer, id, offset),
   receivedFiles: () => invoke('received-files'), clearReceived: selected => invoke('clear-received', selected),
   copyMessage: (peer, id) => invoke('copy-message', peer, id),
   notificationSound: enabled => invoke('notification-sound', enabled),
