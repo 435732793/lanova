@@ -16,7 +16,7 @@ const { PORT, MAX_MESSAGE, ITEM, makeIdentity, fingerprint, interfaces, isLocal,
 const { readJSON, sendJSON, request, requestJSON, sendFile } = require('./transport.cjs');
 
 const ONLINE_MS = 22000;
-const MAX_CLIPBOARD_BYTES = 64 * 1024 * 1024;
+const MAX_FILE_BYTES = 5 * 1024 ** 3;
 const MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_INLINE_CHARS = 4000;
 const MAX_INLINE_LINES = 40;
@@ -25,8 +25,13 @@ function textMessage(text) {
   return { id: randomUUID(), type: 'text', direction: 'out', text, at: Date.now(), status: 'sending' };
 }
 
+function checkSize(size) {
+  if (!Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_BYTES) throw new Error('单个文件不能超过 5 GB');
+}
+
 async function fileMessage(source, id = randomUUID(), name = path.basename(source)) {
   const stat = await fsp.stat(source);
+  checkSize(stat.size);
   if (!stat.isFile()) throw new Error('仅支持发送文件。');
   return {
     id, type: 'file', direction: 'out', name: fileNameOf(name), size: stat.size,
@@ -64,6 +69,7 @@ class LanService extends EventEmitter {
     this.store = new Store(dataDir, {
       name: nameOf(deviceName.replace(/\.local$/i, '')) || '我的设备', downloadDir, notificationSound: true,
     }, makeIdentity);
+    this.uploads = new Map();
     this.clipboardDir = path.join(dataDir, 'clipboard-files');
     this.identity = this.store.identity;
     this.id = fingerprint(new X509Certificate(this.identity.cert).raw);
@@ -274,6 +280,36 @@ class LanService extends EventEmitter {
     if (errors.length > 0) throw new Error(errors.join('\n'));
   }
 
+  async beginClipboard(name, size) {
+    checkSize(size);
+    const id = randomUUID();
+    const source = path.join(this.clipboardDir, id);
+    await fsp.mkdir(this.clipboardDir, { recursive: true, mode: 0o700 });
+    await fsp.writeFile(source, '', { flag: 'wx', mode: 0o600 });
+    this.uploads.set(id, { source, name, size, written: 0 });
+    return id;
+  }
+
+  async writeClipboard(id, offset, data) {
+    const file = this.uploads.get(id);
+    if (!file || file.written !== offset || !(data instanceof Uint8Array) ||
+        data.byteLength > 2 * 1024 ** 2 || offset + data.byteLength > file.size) {
+      throw new Error('附件分块位置或大小无效');
+    }
+    await fsp.appendFile(file.source, data);
+    file.written += data.byteLength;
+  }
+
+  async abortClipboard(ids) {
+    for (const id of ids) {
+      const file = this.uploads.get(id);
+      if (file) {
+        this.uploads.delete(id);
+        await fsp.unlink(file.source).catch(() => {});
+      }
+    }
+  }
+
   async stageClipboardFile(name, data, staged) {
     const id = randomUUID();
     const source = path.join(this.clipboardDir, id);
@@ -289,12 +325,10 @@ class LanService extends EventEmitter {
     if (typeof text !== 'string') throw new Error('消息内容无效。');
     const items = [];
     const staged = [];
-    let bytes = 0;
     try {
       if (text.trim()) {
         if (text.length > MAX_INLINE_CHARS || text.split(/\r\n?|\n/, MAX_INLINE_LINES + 1).length > MAX_INLINE_LINES) {
-          bytes = Buffer.byteLength(text);
-          if (bytes > MAX_TEXT_FILE_BYTES) throw new Error('长消息超过 8 MB，请先保存为 .txt 文件再发送。');
+          if (Buffer.byteLength(text) > MAX_TEXT_FILE_BYTES) throw new Error('长消息超过 8 MB，请先保存为 .txt 文件再发送。');
           const item = await this.stageClipboardFile('长消息.txt', text, staged);
           item.textAttachment = true;
           items.push(item);
@@ -303,13 +337,22 @@ class LanService extends EventEmitter {
         }
       }
       for (const file of files) {
+        if (file.upload) {
+          const upload = this.uploads.get(file.upload);
+          if (!upload || upload.written !== upload.size) throw new Error('附件读取不完整');
+          this.uploads.delete(file.upload);
+          staged.push(upload.source);
+          const item = await fileMessage(upload.source, file.upload, upload.name);
+          if (item.size !== upload.size) throw new Error('附件大小已更改');
+          items.push(item);
+          continue;
+        }
         if (typeof file.path === 'string' && path.isAbsolute(file.path)) {
           items.push(await fileMessage(file.path));
           continue;
         }
         if (!(file.data instanceof Uint8Array) || typeof file.name !== 'string') throw new Error('剪贴板中的附件无法读取。');
-        bytes += file.data.byteLength;
-        if (bytes > MAX_CLIPBOARD_BYTES) throw new Error('剪贴板附件超过 64 MB，请先保存为文件再发送。');
+        checkSize(file.data.byteLength);
         items.push(await this.stageClipboardFile(file.name, file.data, staged));
       }
       if (items.length) this.append(peerId, ...items);
@@ -403,6 +446,7 @@ class LanService extends EventEmitter {
   async retry(peerId, id) {
     const item = this.find(peerId, id);
     if (item?.status !== 'failed') return;
+    if (item.type === 'file') checkSize(item.size);
     if (item.direction === 'out') await this.deliver(peerId, item);
     else await this.accept(peerId, id);
   }
@@ -411,6 +455,7 @@ class LanService extends EventEmitter {
     const item = this.find(peerId, id);
     if (item?.type !== 'file' || item.direction !== 'in' || !['offered', 'failed'].includes(item.status)) return;
     const peer = this.requirePeer(peerId);
+    checkSize(item.size);
     const directory = destination || this.data.settings.downloadDir;
     const temp = path.join(directory, `.xinglian-${randomUUID()}.part`);
     let stream;
@@ -496,6 +541,7 @@ class LanService extends EventEmitter {
       if (item.type === 'text' && typeof item.text === 'string' && item.text.trim() && item.text.length <= MAX_MESSAGE) {
         entry = { type: 'text', text: item.text, status: 'sent' };
       } else if (item.type === 'file' && typeof item.name === 'string' && Number.isSafeInteger(item.size) && item.size >= 0) {
+        checkSize(item.size);
         entry = { type: 'file', name: fileNameOf(item.name), size: item.size, status: 'offered' };
         if (item.textAttachment === true && item.size > 0 && item.size <= MAX_TEXT_FILE_BYTES && /\.txt$/i.test(entry.name)) {
           entry.textAttachment = true;
@@ -536,6 +582,7 @@ class LanService extends EventEmitter {
         if (!stat.isFile() || stat.size !== item.size || stat.mtimeMs !== item.sourceTime) {
           return sendJSON(res, { error: '发送方的原文件已变更，请对方重新发送。' }, 409);
         }
+        checkSize(item.size);
         await sendFile(handle, res, item.size);
       } finally {
         await handle.close();

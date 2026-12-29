@@ -4,6 +4,11 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     sync::atomic::{AtomicUsize, Ordering},
 };
+pub const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+pub fn check_size(size: u64) -> Result<()> {
+    ensure!(size <= MAX_FILE_BYTES, "单个文件不能超过 5 GB");
+    Ok(())
+}
 pub fn modified(meta: &fs::Metadata) -> Result<Value> {
     Ok(json!(
         meta.modified()?.duration_since(UNIX_EPOCH)?.as_secs_f64() * 1000.
@@ -142,7 +147,7 @@ impl App {
             }
             Some("file") => {
                 let size = input["size"].as_u64().context("文件大小无效")?;
-                ensure!(size <= 9007199254740991, "文件过大");
+                check_size(size)?;
                 let n = filename(string(&input["name"])?);
                 item["name"] = json!(n);
                 item["size"] = json!(size);
@@ -203,6 +208,7 @@ impl App {
             );
             let file = fs::File::open(string(&item["source"])?)?;
             let meta = file.metadata()?;
+            check_size(meta.len())?;
             ensure!(
                 meta.is_file()
                     && item["size"] == meta.len()
@@ -270,6 +276,9 @@ impl App {
     }
     pub fn send(&self, peer: &str, mut item: Value, retry: bool) -> Result<()> {
         let p = self.peer(peer)?;
+        if item["type"] == "file" {
+            check_size(item["size"].as_u64().context("文件大小无效")?)?;
+        }
         let id = string(&item["id"])?.to_owned();
         item["status"] = json!("sending");
         item.as_object_mut().unwrap().remove("error");
@@ -366,6 +375,7 @@ impl App {
                 it["status"] = json!("declined");
                 it["receipt"] = json!("declined");
             } else {
+                check_size(it["size"].as_u64().context("文件大小无效")?)?;
                 it["status"] = json!("downloading");
             }
             Ok(it.clone())

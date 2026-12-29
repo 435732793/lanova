@@ -1,6 +1,7 @@
 'use strict';
 
 const paths = {
+  package: '<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>',
   picture: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-4 3 2 4-5 5 6"/>',
   play: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/>',
   pin: '<path d="M14 3l7 7-3 1-4 5v3l-9-9h3l5-4zM3 21l6-6"/>',
@@ -107,9 +108,9 @@ function showIncoming(alerts) {
     if (!badge || animatedBadges.has(badge)) continue;
     animatedBadges.add(badge);
     badge.animate([
-      { transform: 'scale(0.85)', boxShadow: '0 0 0 0 #16a57455' },
+      { transform: 'scale(0.85)', boxShadow: '0 0 0 0 #f3c89155' },
       { transform: 'scale(1.18)', offset: 0.35 },
-      { transform: 'scale(1)', boxShadow: '0 0 0 7px #16a57400' },
+      { transform: 'scale(1)', boxShadow: '0 0 0 7px #f3c89100' },
     ], { duration: 580, easing: 'ease-out' });
   }
 }
@@ -123,9 +124,16 @@ function head(title, description, right = '') {
 }
 
 function changePage(next, id = selected) {
+  launch.finish();
+  const changed = page !== next || selected !== id;
   page = next;
   selected = id;
   render();
+  if (changed && !reducedMotion.matches) {
+    workspace.animate([{ opacity: .45, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 320, easing: 'cubic-bezier(.2,.7,.2,1)' });
+  }
+  if (next === 'chat') $('message')?.focus({ preventScroll: true });
 }
 
 let offlineFolded = false;
@@ -169,7 +177,7 @@ function drawSidebar() {
     const stamp = latest && new Date(latest.at);
     const when = stamp && (stamp.toDateString() === new Date().toDateString() ? time.format(stamp) : `${stamp.getMonth()+1}/${stamp.getDate()}`);
     return `<div class="contact ${active ? 'active' : ''} ${isPinned ? 'pinned' : ''}">
-      <button class="peer-row" data-action="peer" data-peer="${safe(peer.id)}" title="${safe(peer.name)} · ${safe(peer.ip)}">
+      <button class="peer-row" data-action="peer" data-peer="${safe(peer.id)}" aria-current="${active}" title="${safe(peer.name)} · ${safe(peer.ip)}">
         ${avatar(peer)}
         <span class="peer-meta">
           <span class="contact-title"><strong>${safe(peer.name)}</strong>${when ? `<time>${when}</time>` : ''}</span>
@@ -187,41 +195,40 @@ function drawSidebar() {
     ${online.length ? online.map(row).join('') : term && offline.length ? '' : `<div class="side-empty"><span class="side-empty-icon">${icon(term ? 'search' : 'scan')}</span><div><strong>${term ? '未找到匹配设备' : '暂无在线设备'}</strong><small>${term ? '试试其他名称或 IP 地址' : '等待同一局域网的设备上线'}</small></div></div>`}
     ${offline.length ? `<button class="section-label offline" data-action="fold" aria-expanded="${expanded}" ${term ? 'disabled' : ''}><span>${icon('chevron')}离线设备</span><span class="count">${offline.length}</span></button>${expanded ? offline.map(row).join('') : ''}` : ''}`);
   const connected = Boolean(state.addresses.length);
-  update($('self'), `${avatar({...state.self,online:connected},'self-avatar')}<span class="peer-meta"><strong>${safe(state.self.name)}</strong><small>本机 · ${platform(state.self.platform)} · ${connected ? '在线' : '未连接'}</small></span>${icon('chevron')}`);
-  $('titlebar').classList.toggle('is-mac', state.self.platform === 'darwin');
-  $('titlebar').classList.toggle('is-win', state.self.platform === 'win32');
+  const unread = Object.values(state.unread).reduce((sum, n) => sum + n, 0);
+  $('chat-badge').hidden = !unread;
+  $('chat-badge').textContent = unread > 99 ? '99+' : unread;
+  update($('self'), `${avatar({...state.self,online:connected},'self-avatar')}<span class="peer-meta"><strong>${safe(state.self.name)}</strong><small>${platform(state.self.platform)} · ${connected ? '在线' : '未连接'}</small></span>${icon('settings')}`);
+  document.body.classList.toggle('mac', state.self.platform === 'darwin');
+  document.body.classList.toggle('win-overlay', !window.__TAURI__ && state.self.platform === 'win32');
+  $('discover').disabled = refreshing;
   $('search').nextElementSibling.textContent = state.self.platform === 'darwin' ? '⌘ K' : 'Ctrl K';
-  update($('title-end'), `<span class="status-dot ${connected ? '' : 'muted'}"></span>${connected ? '已接入局域网' : '等待网络连接'}`);
 }
 
 function addressRow(address) {
   return `<div class="address-row"><code>${safe(address)}</code><button class="icon-button" data-action="copy" data-address="${safe(address)}" title="复制连接地址" aria-label="复制连接地址 ${safe(address)}">${icon('copy')}</button></div>`;
 }
 
-function deviceRadar(peers, listening) {
-  // Positions are schematic. Only discovered online peers get interactive markers.
-  const ticks = Array.from({ length: 72 }, (_, i) =>
-    `<path transform="rotate(${i * 5})" d="M0 -116v${i % 6 ? 3 : 8}"/>`).join('');
-  const positions = [[68,-57],[-84,24],[43,86],[-32,-76],[94,12],[-45,80]];
-  const shown = peers.slice(0, positions.length);
-  return `<div class="device-radar ${listening ? 'listening' : ''}">
-    <svg viewBox="-132 -132 264 264" aria-hidden="true" fill="none">
-      <g stroke="currentColor" opacity=".55">${ticks}</g>
-      <g stroke="currentColor" opacity=".29">
-        <circle r="123"/><circle r="103"/><circle r="71"/><circle r="40"/>
-        <path d="M-132 0H132M0 -132V132M-87 -87L87 87M-87 87L87 -87" stroke-dasharray="2 5"/>
-      </g>
-      <g stroke="currentColor" stroke-dasharray="4 4">${shown.map((_, i) => `<path d="M0 0L${positions[i].join(' ')}"/>`).join('')}</g>
+function constellation(peers) {
+  // Schematic orbital paths. These represent live peers, not geographic locations.
+  const routes = ['M57 70 Q38 14 13 49', 'M57 70 Q66 38 49 17', 'M57 70 Q80 24 85 43'];
+  const shown = peers.slice(0, routes.length);
+  if (!shown.length) return '';
+  return `<div class="constellation">
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" fill="none" aria-hidden="true">
+      ${shown.map((_, i) => `<path d="${routes[i]}" pathLength="100" vector-effect="non-scaling-stroke"/>
+        <path class="signal" d="${routes[i]}" pathLength="100" vector-effect="non-scaling-stroke"/>`).join('')}
     </svg>
-    <i class="sweep"></i><span class="radar-host">${icon(deviceIcon(state.self.platform))}</span>
-    ${shown.map((peer, i) => `<button class="radar-peer point-${i}" data-action="peer" data-peer="${safe(peer.id)}" title="${safe(peer.name)} · ${safe(peer.ip)}" aria-label="打开与 ${safe(peer.name)} 的会话">${icon(deviceIcon(peer.platform))}</button>`).join('')}
+    ${shown.map((peer, i) => `<button class="satellite slot-${i}" data-action="peer" data-peer="${safe(peer.id)}"
+      title="${safe(peer.name)} · ${safe(peer.ip)}" aria-label="打开与 ${safe(peer.name)} 的会话">
+      <span>${icon(deviceIcon(peer.platform))}</span><strong>${safe(peer.name)}</strong></button>`).join('')}
   </div>`;
 }
 
 function overview() {
   const primary = state.addresses[0];
   const listening = primary && state.status !== 'limited';
-  const online = state.peers.filter(p => p.online);
+  const online = state.peers.filter(p => p.online).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
   const recent = [];
   let pending = 0, completed = 0;
   for (const peer of state.peers) {
@@ -242,33 +249,34 @@ function overview() {
   const firstUnread = state.peers.find(p => p.ids.some(id => state.unread[id]));
   const activity = recent.slice(0, 3).map(({peer, last}) => `
     <button class="overview-row" data-action="peer" data-peer="${safe(peer.id)}">
-      <span class="avatar ${peer.platform === 'win32' ? 'blue' : ''}">${icon(deviceIcon(peer.platform))}<i class="avatar-dot ${peer.online ? 'online' : ''}"></i></span>
-      <span class="peer-meta"><strong>${safe(peer.name)}</strong><small>${last.direction === 'out' ? '发出' : '收到'}${last.type === 'file' ? '文件 · ' + statusOf(last) : '消息'}</small></span>
+      ${avatar(peer)}
+      <span class="peer-meta"><strong>${safe(peer.name)}</strong><small>${safe(contactPreview(last,peer))}</small></span>
       <time>${new Date(last.at).toDateString() === new Date().toDateString() ? time.format(last.at) : date.format(last.at)}</time>
     </button>`).join('');
   const steps = [
-    ['scan','重新发现设备','在同一网络的另一台电脑上打开星联', 'refresh'],
-    ['plus','通过 IP 添加','自动发现受限时，输入对方地址', 'add'],
-    ['network','检查连接路径','选择设备，查看跳点和连接耗时', 'topology'],
+    ['scan','重新发现设备','在另一台电脑上打开星联', 'refresh'],
+    ['plus','通过 IP 添加','输入对方的连接地址', 'add'],
+    ['network','检查连接路径','查看跳点和连接耗时', 'topology'],
   ].map(([symbol,label,hint,action]) => `<button class="overview-row" data-action="${action}"><span class="avatar">${icon(symbol)}</span><span class="peer-meta"><strong>${label}</strong><small>${hint}</small></span>${icon('chevron')}</button>`).join('');
   const shortcuts = online.filter(peer => !recent.some(entry => entry.peer === peer)).slice(0, Math.max(0, 3 - recent.length))
     .map(peer => `<button class="overview-row" data-action="peer" data-peer="${safe(peer.id)}">
       <span class="avatar">${icon(deviceIcon(peer.platform))}</span>
       <span class="peer-meta"><strong>${safe(peer.name)}</strong><small>在线 · ${safe(peer.ip)}</small></span>${icon('chat')}</button>`).join('');
   const scroll = workspace.querySelector('.overview')?.scrollTop || 0;
-  update(workspace, `${head('局域网概览', '发现附近的设备，查看消息与传输动态。', `
-    <div class="action-row"><button class="button secondary" data-action="refresh" ${refreshing ? 'disabled' : ''}>${icon('refresh')}${refreshing ? '刷新中…' : '刷新设备'}</button>
-    <button class="button primary" data-action="add">${icon('plus')}添加设备</button></div>`)}
-    <div class="overview">
+  update(workspace, `<div class="overview">
       <section class="network-hero">
         <div class="hero-main">
           <div class="hero-info">
-            <div class="hero-status"><i class="status-dot ${listening ? '' : 'muted'}"></i>${!primary ? '等待网络连接' : listening ? '正在监听局域网' : '自动发现受限'}</div>
-            <h2><b>${online.length}</b> 台设备在线</h2>
-            <p title="${safe(state.self.name)}">本机 · ${safe(state.self.name)}</p>
-            ${primary ? addressRow(primary) : '<p>连接 Wi-Fi 或有线网络后查看地址</p>'}
+            <div class="hero-status"><i class="status-dot ${listening ? '' : 'muted'}"></i>${!primary ? '等待网络连接' : listening ? '已连接局域网' : '自动发现受限'}</div>
+            <h1><b>${online.length}</b> 台设备在线</h1>
+            <div class="host-address">${icon(deviceIcon(state.self.platform))}<span title="${safe(state.self.name)}">${safe(state.self.name)}</span>
+              ${primary ? addressRow(primary) : '<small>请连接 Wi-Fi 或有线网络</small>'}</div>
+            <div class="action-row">
+              <button class="button primary" data-action="add">${icon('plus')}添加设备</button>
+              <button class="button secondary" data-action="refresh" ${refreshing ? 'disabled' : ''}>${icon('refresh')}${refreshing ? '刷新中…' : '刷新设备'}</button>
+            </div>
           </div>
-          ${deviceRadar(online,listening)}
+          ${constellation(online)}
         </div>
         <div class="hero-stats">
           <button ${firstUnread ? `data-action="peer" data-peer="${safe(firstUnread.id)}"` : 'disabled'}>${icon('chat')}未读消息<b>${unread}</b></button>
@@ -277,7 +285,7 @@ function overview() {
         </div>
       </section>
       <div class="overview-panels">
-        <section><h3>${shortcuts ? '会话与设备' : activity ? '最近会话' : '快速连接'}</h3>${activity + shortcuts || steps}</section>
+        <section><h3>${shortcuts ? '会话与设备' : activity ? '最近会话' : '快速连接'}<button class="link-button" data-action="devices">全部设备 ${icon('chevron')}</button></h3>${activity + shortcuts || steps}</section>
         <section class="network-details"><h3>网络详情<button class="link-button" data-action="topology">查看拓扑 ${icon('chevron')}</button></h3>
           <dl><div><dt>在线设备</dt><dd>${online.length} / ${state.peers.length}</dd></div>
           <div><dt>设备发现</dt><dd>${listening ? 'UDP · 45832' : '暂不可用'}</dd></div>
@@ -321,7 +329,7 @@ function mediaType(file) {
 
 function previewButton(file, data, thumbnail = '') {
   const type = mediaType(file);
-  if (!type) return '';
+  if (!type || file.size > 64 * 1024 ** 2 || !file.size) return '';
   const label = type.startsWith('image/') ? '预览' : '播放';
   return `<button type="button" class="media-button" data-action="preview" ${data}
     title="${label} ${safe(file.name)}" aria-label="${label} ${safe(file.name)}">${thumbnail
@@ -420,9 +428,16 @@ function fileControls(peerId, item) {
   return preview || copy ? `<div class="file-actions">${preview}${copy}</div>` : '';
 }
 
+function fileIcon(file) {
+  const ext = file.name.split('.').pop().toLowerCase();
+  const kind = ['dmg', 'exe', 'pkg', 'zip', 'rar', 'gz', '7z'].includes(ext) ? 'package'
+    : mediaType(file) ? (mediaType(file).startsWith('image/') ? 'picture' : 'play') : 'file';
+  return `<span class="file-icon ${ext === 'pdf' ? 'pdf' : kind}">${icon(kind)}</span>`;
+}
+
 function fileCard(peerId, item, extra = '') {
   const progress = Math.round(100 * (item.progress || 0));
-  return `<article class="file-card"><div class="file-top"><span class="file-icon">${icon('file')}</span><div class="file-info"><strong title="${safe(item.name)}">${safe(item.name)}</strong><small>${sizeOf(item.size)}${extra}</small></div><span class="file-status ${item.status}">${statusOf(item)}</span></div>
+  return `<article class="file-card"><div class="file-top">${fileIcon(item)}<div class="file-info"><strong title="${safe(item.name)}">${safe(item.name)}</strong><small>${sizeOf(item.size)}${extra}</small></div><span class="file-status ${item.status}">${item.status === 'complete' ? icon('check') : ''}${statusOf(item)}</span></div>
     ${item.status === 'downloading' ? `<div class="file-progress"><progress value="${progress}" max="100" aria-label="接收进度"></progress><span>${progress}%</span></div>` : ''}
     ${item.error ? `<p class="file-error">${safe(item.error)}</p>` : ''}${fileControls(peerId, item)}</article>`;
 }
@@ -437,14 +452,19 @@ function drawComposer(peer) {
   const list = $('draft-files');
   list.hidden = draft.files.length === 0;
   update(list, draft.files.map(({ file, preview }, index) => `<li class="draft-file">
-    ${previewButton(file, `data-index="${index}"`, preview) || `<span class="file-icon">${icon('file')}</span>`}
+    ${previewButton(file, `data-index="${index}"`, preview) || fileIcon(file)}
     <span class="file-info"><strong title="${safe(file.name)}">${safe(file.name)}</strong><small>${sizeOf(file.size)}</small></span>
     <button class="icon-button" type="button" data-action="remove-paste" data-index="${index}" aria-label="移除 ${safe(file.name)}" ${draft.sending ? 'disabled' : ''}>${icon('close')}</button>
   </li>`).join(''));
   $('message').readOnly = draft.sending;
-  $('compose-hint').textContent = peer.online ? 'Enter 发送 · Shift + Enter 换行' : '设备离线，等待重新上线';
+  $('compose-hint').textContent = draft.sending ? draft.progress || '正在发送…'
+    : !peer.online ? '设备离线，等待重新上线' : draft.files.length
+      ? `已添加 ${draft.files.length} 个文件 · ${sizeOf(draft.files.reduce((sum, entry) => sum + entry.file.size, 0))}`
+      : 'Enter 发送 · Shift + Enter 换行';
+  $('compose-error').hidden = !draft.error;
+  $('compose-error').textContent = draft.error || '';
   $('send').disabled = !peer.online || draft.sending || !(draft.text.trim() || draft.files.length);
-  $('compose').querySelector('.attach').disabled = !peer.online;
+  $('compose').querySelector('.attach').disabled = !peer.online || draft.sending;
 }
 
 function updateComposer(id) {
@@ -458,16 +478,23 @@ async function submitDraft(id) {
   if ($('send').disabled) return;
   const peer = findDevice(id);
   if (!peer?.online) return;
+  draft.error = '';
+  draft.progress = '';
   draft.sending = true;
   updateComposer(id);
   try {
-    await api.sendClipboard(peer.id, draft.text, draft.files.map(attachment => attachment.file));
+    await api.sendClipboard(peer.id, draft.text, draft.files.map(attachment => attachment.file), fraction => {
+      const label = fraction >= 1 ? '正在发送…' : `正在准备附件 · ${Math.floor(fraction * 100)}%`;
+      if (draft.progress === label) return;
+      draft.progress = label;
+      if (viewKey === `thread-${id}`) $('compose-hint').textContent = label;
+    });
     for (const { preview } of draft.files) if (preview) URL.revokeObjectURL(preview);
     draft.files = [];
     draft.text = '';
     if (viewKey === `thread-${id}`) $('message').value = '';
   } catch (error) {
-    notice(error.message, true);
+    draft.error = error.message;
   } finally {
     draft.sending = false;
     updateComposer(id);
@@ -478,30 +505,30 @@ function showThread(peer) {
   if (viewKey !== `thread-${selected}`) {
     viewKey = `thread-${selected}`;
     update(workspace, `<header class="thread-head" id="thread-head"></header><div id="messages" class="messages" role="log" aria-label="聊天记录"></div>
-      <div class="composer-wrap"><form id="compose" class="composer"><ul id="draft-files" class="draft-files" aria-label="待发送附件" hidden></ul><textarea id="message" aria-label="输入消息" rows="2" placeholder="输入消息，或粘贴截图和文件…"></textarea>
-        <div class="composer-actions"><button type="button" class="button secondary attach" data-action="attach" title="发送文件" aria-label="发送文件">${icon('attachment')}文件</button><span class="compose-hint" id="compose-hint"></span><button id="send" class="button primary send" type="submit">发送${icon('send')}</button></div>
+      <div class="composer-wrap"><p id="compose-error" role="alert" hidden></p><form id="compose" class="composer"><ul id="draft-files" class="draft-files" aria-label="待发送附件" hidden></ul><textarea id="message" aria-label="输入消息" rows="2" placeholder="输入消息，或粘贴文件和截图…"></textarea>
+        <div class="composer-actions"><button type="button" class="button attach" data-action="attach" title="选择并发送文件，每个文件最大 5 GB" aria-label="发送文件">${icon('attachment')}发送文件</button><span class="compose-hint" id="compose-hint"></span><button id="send" class="button primary send" type="submit">发送${icon('send')}</button></div>
       </form><div class="drop-indicator" aria-hidden="true">${icon('download')}松开即可发送文件</div></div>`);
     $('message').value = draftFor(selected).text;
   }
-  update($('thread-head'), `${avatar(peer,'thread-avatar')}<div class="thread-profile"><h2>${safe(peer.name)}</h2><p><span class="status-dot ${peer.online ? '' : 'muted'}"></span>${peer.online ? '在线' : '离线'}<span class="middot">·</span>${platform(peer.platform)}<span class="middot">·</span>${safe(peer.ip)}</p></div><button class="local-pill" data-action="topology" title="查看路径和消息投递">${icon('network')}网络拓扑</button>`);
+  update($('thread-head'), `${avatar(peer,'thread-avatar')}<div class="thread-profile"><h2>${safe(peer.name)}</h2><p><span class="status-dot ${peer.online ? '' : 'muted'}"></span>${peer.online ? '在线' : '离线'}<span class="middot">·</span>${platform(peer.platform)}<span class="middot">·</span>${safe(peer.ip)}</p></div><button class="button secondary" data-action="topology" title="查看路径和消息投递">${icon('network')}网络拓扑</button>`);
   const messages = $('messages');
   const atBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 90;
   let previous;
   const thread = deviceMessages(peer).sort((a, b) => a.item.at - b.item.at);
+  const today = new Date().toDateString();
   const items = thread.map(({ owner, item }) => {
-    const day = date.format(item.at);
+    const day = new Date(item.at).toDateString() === today ? '今天' : date.format(item.at);
     const divider = day !== previous ? `<div class="date-divider">${safe(day)}</div>` : '';
     previous = day;
     const content = item.type === 'file' ? fileCard(owner, item) : `<div class="bubble">
       <div class="bubble-text">${safe(item.text)}</div>
-      ${copyMessageButton(owner, item.id)}
     </div>`;
     return `${divider}<div class="message-row ${item.direction}" data-owner="${safe(owner)}" data-message="${safe(item.id)}"><div class="message-content">${content}
-      <div class="message-time"><span>${time.format(item.at)}</span>${item.direction === 'out' && item.type === 'text' ? `<span class="${item.status}">${item.status === 'sent' ? icon('check') : statusOf(item)}</span>` : ''}${item.error && item.type === 'text' ? `<button class="link-button" data-action="retry" data-peer="${owner}" data-item="${item.id}" title="${safe(item.error)}">重试</button>` : ''}</div></div></div>`;
+      <div class="message-time">${item.type === 'text' ? copyMessageButton(owner, item.id) : ''}<span>${time.format(item.at)}</span>${item.direction === 'out' && item.type === 'text' ? `<span class="${item.status}">${item.status === 'sent' ? icon('check') : statusOf(item)}</span>` : ''}${item.error && item.type === 'text' ? `<button class="link-button" data-action="retry" data-peer="${owner}" data-item="${item.id}" title="${safe(item.error)}">重试</button>` : ''}</div></div></div>`;
   });
   update(messages, items.length ? items.join('') : `<div class="thread-empty"><span>${icon('chat')}</span><h3>和 ${safe(peer.name)} 开始聊天</h3><p>输入消息，或将文件拖放到下方。</p><div class="action-row"><button class="button secondary" data-action="attach" ${peer.online ? '' : 'disabled'}>${icon('file')}发送文件</button><button class="button secondary" data-action="topology">${icon('network')}查看路径</button></div></div>`);
-  if (atBottom) messages.scrollTop = messages.scrollHeight;
   drawComposer(peer);
+  if (atBottom) messages.scrollTop = messages.scrollHeight;
 }
 
 function showTransfers() {
@@ -516,7 +543,7 @@ function showTransfers() {
   const matched = groups[filter];
   const filters = [['all', '全部'], ['pending', '待接收'], ['active', '进行中'], ['complete', '已完成']];
   const scrollTop = workspace.querySelector('.transfer-body')?.scrollTop || 0;
-  update(workspace, `${head('文件传输', '查看局域网收发记录和传输状态。')}
+  update(workspace, `${head('文件传输', '局域网直传 · 每个文件最大 5 GB', `<button class="button secondary" data-action="open-directory">${icon('folder')}打开接收目录</button>`)}
     <div class="transfer-body"><div class="tabs" aria-label="筛选传输记录">${filters.map(([key, label]) => `<button class="tab ${filter === key ? 'active' : ''}" data-action="filter" data-filter="${key}" aria-pressed="${filter === key}">${label} · ${groups[key].length}</button>`).join('')}</div>
     ${matched.length ? `<div class="transfer-list">${matched.map(({ peer, owner, item }) => fileCard(owner, item, ` · ${item.direction === 'in' ? '来自' : '发给'} ${safe(peer.name)} · ${date.format(item.at)} ${time.format(item.at)}`)).join('')}</div>` : `<div class="thread-empty"><span>${icon('transfer')}</span><h3>${files.length ? '没有匹配的传输记录' : '暂无传输记录'}</h3><p>${files.length ? '切换筛选查看其他传输。' : '在任意设备会话中选择或拖入要发送的文件。'}</p></div>`}</div>`);
   workspace.querySelector('.transfer-body').scrollTop = scrollTop;
@@ -700,13 +727,13 @@ function showSettings() {
     viewKey = 'settings';
     receivedHistory = undefined;
     receivedSelection.clear();
-    update(workspace, `${head('设置', '管理本机、消息提醒和接收文件。')}
+    update(workspace, `${head('设置', '管理本机、消息提醒和接收文件。', '<button class="button secondary" data-action="about">关于星联</button>')}
       <div class="settings-body"><section id="my-profile" class="my-profile"></section><section class="settings-card"><div class="settings-heading"><i>${icon('laptop')}</i><h3>设备名称</h3></div>
         <p>其他星联设备将看到此名称。</p><form id="rename-form" class="name-form"><input id="device-name" type="text" maxlength="48" required aria-label="设备名称" autocomplete="off" class="text-field"><button class="button primary" type="submit">保存</button></form></section>
       <section class="settings-card"><div class="settings-heading"><i>${icon('folder')}</i><h3>默认接收目录</h3></div>
         <p>点击接收后，文件将保存到此目录。</p><div class="directory-row"><span id="directory-path"></span><button class="button secondary" data-action="open-directory">${icon('folder')}打开目录</button><button class="button secondary" data-action="directory">更改目录</button></div></section>
       <section class="settings-card"><div class="settings-heading"><i>${icon('file')}</i><h3>传输文件管理</h3></div>
-        <p>管理星联已接收的本地文件，包括另存为的文件。</p>
+        <p>仅列出可核对保存记录的接收文件，旧版缺少记录的文件需手动管理。</p>
         <div class="received-toolbar"><strong id="received-total" role="status"></strong><div class="received-sort">
           <select class="text-field" id="received-sort" aria-label="文件排序"><option value="newest">最新优先</option><option value="oldest">最早优先</option><option value="largest">从大到小</option><option value="smallest">从小到大</option><option value="name">按文件名</option></select>
           <button class="icon-button" id="refresh-received" data-action="refresh-received" title="刷新文件列表" aria-label="刷新文件列表">${icon('refresh')}</button></div></div>
@@ -751,6 +778,11 @@ function showSettings() {
 
 function render() {
   if (!state) return;
+  if (document.body.dataset.page !== page) document.body.dataset.page = page;
+  const brand = document.querySelector('.brand');
+  brand.title = page === 'home' && !reducedMotion.matches ? '重播启动动画' : '星联首页';
+  brand.setAttribute('aria-label', brand.title);
+  document.querySelector('.sidebar').hidden = page !== 'chat';
   const ids = page === 'chat' ? findDevice(selected)?.ids || [] : [];
   const group = ids.join(',');
   if (group !== viewedGroup) {
@@ -771,14 +803,25 @@ function render() {
     viewKey = 'transfers';
     return showTransfers();
   }
-  const peer = page === 'chat' && findDevice(selected);
-  if (peer) return showThread(peer);
+  if (page === 'chat') {
+    const peer = findDevice(selected);
+    if (peer) return showThread(peer);
+    viewKey = 'devices';
+    return update(workspace, `<div class="thread-empty"><span>${icon('scan')}</span>
+      <h3>${state.peers.length ? '选择设备开始会话' : '等待设备上线'}</h3>
+      <p>${state.peers.length ? '选择左侧设备，发送消息或文件。' : '在同一局域网的另一台电脑上打开星联。'}</p>
+      <button class="button primary" data-action="add">${icon('plus')}通过 IP 添加</button></div>`);
+  }
   viewKey = 'home';
   overview();
 }
 
 const actions = {
-  fold: () => { offlineFolded = !offlineFolded; drawSidebar(); },
+  fold: () => {
+    offlineFolded = !offlineFolded;
+    drawSidebar();
+    $('peers').querySelector('[data-action="fold"]')?.focus({ preventScroll: true });
+  },
   pin: node => {
     const peer = findDevice(node.dataset.peer);
     if (!peer) return;
@@ -787,13 +830,22 @@ const actions = {
     try { localStorage.setItem('pinnedPeers', JSON.stringify([...pinned])); }
     catch { notice('本次置顶仅在当前窗口生效'); }
     drawSidebar();
+    $('peers').querySelector(`[data-action="pin"][data-peer="${CSS.escape(peer.id)}"]`)?.focus();
   },
-  home: () => changePage('home'),
+  home: node => {
+    if (page === 'home' && node.matches('.brand') && !reducedMotion.matches) return launch.play();
+    changePage('home');
+  },
+  devices: () => {
+    $('search').value = '';
+    changePage('chat', null);
+    $('search').focus();
+  },
   chat: () => {
     const target = findDevice(selected) || state.peers.find(peer => peer.ids.some(id => state.unread[id]))
       || state.peers.find(peer => peer.online) || state.peers[0];
     if (target) changePage('chat', target.id);
-    else actions.add();
+    else actions.devices();
   },
   transfers: () => changePage('transfers'),
   'view-files': node => { filter = node.dataset.filter; changePage('transfers'); },
@@ -811,7 +863,7 @@ const actions = {
     try {
       // Stretch the measured timeline to three seconds without issuing network requests.
       await Promise.all(steps.map(step => step.animate([
-        { opacity: 0.32 }, { opacity: 1, color: '#00815f', transform: 'translateY(-4px)' },
+        { opacity: 0.32 }, { opacity: 1, color: '#f3c891', transform: 'translateY(-4px)' },
         { opacity: 1, transform: 'translateY(0)' },
       ], { duration: 420, delay: 3000 * Number(step.dataset.ms) / total, fill: 'backwards' }).finished));
     } finally {
@@ -822,12 +874,18 @@ const actions = {
   'route-chat': () => changePage('chat', routeTarget),
   'probe-route': () => { void probeRoute($('route-target').value); },
   settings: () => changePage('settings'),
+  about: () => window.openAbout(),
   peer: node => {
     const id = node.dataset.peer;
     if (page === 'topology') return void probeRoute(id);
     changePage('chat', findDevice(selected)?.id === id ? selected : id);
   },
-  filter: node => { filter = node.dataset.filter; workspace.querySelector('.transfer-body').scrollTop = 0; render(); },
+  filter: node => {
+    filter = node.dataset.filter;
+    workspace.querySelector('.transfer-body').scrollTop = 0;
+    render();
+    workspace.querySelector('.tab.active')?.focus();
+  },
   add: () => { $('add-error').hidden = true; $('add-dialog').showModal(); $('address').focus(); },
   'close-dialog': () => $('add-dialog').close(),
   refresh: async () => {
@@ -844,6 +902,7 @@ const actions = {
   }),
   attach: () => act(() => api.chooseFiles(findDevice(selected).id)),
   'remove-paste': node => {
+    draftFor(selected).error = '';
     const [attachment] = draftFor(selected).files.splice(Number(node.dataset.index), 1);
     if (attachment?.preview) URL.revokeObjectURL(attachment.preview);
     updateComposer(selected);
@@ -867,6 +926,7 @@ const actions = {
 
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-action]');
+  if (target?.matches('a.brand')) event.preventDefault();
   if (target && state && !target.disabled) actions[target.dataset.action]?.(target);
 });
 
@@ -899,11 +959,20 @@ document.addEventListener('submit', event => {
     void clearReceivedFiles();
   } else if (event.target.id === 'rename-form') {
     void act(async () => {
-      await api.rename($('device-name').value);
-      state = await api.get();
-      $('device-name').value = state.settings.name;
-      render();
-      notice('设备名称已保存');
+      const input = $('device-name');
+      const save = event.target.querySelector('button');
+      if (save.disabled) return;
+      save.disabled = true;
+      const name = input.value;
+      try {
+        await api.rename(name);
+        state = await api.get();
+        if (input.value === name) input.value = state.settings.name;
+        render();
+        notice('设备名称已保存');
+      } finally {
+        save.disabled = false;
+      }
     });
   }
 });
@@ -911,6 +980,7 @@ document.addEventListener('submit', event => {
 document.addEventListener('input', event => {
   if (event.target.id === 'search' && state) drawSidebar();
   if (event.target.id === 'message') {
+    draftFor(selected).error = '';
     draftFor(selected).text = event.target.value;
     updateComposer(selected);
   }
@@ -955,16 +1025,26 @@ document.addEventListener('paste', event => {
   event.preventDefault();
   const draft = draftFor(selected);
   if (draft.sending) return;
-  for (const file of event.clipboardData.files) {
+  const files = [...event.clipboardData.files];
+  if (files.some(file => file.size > 5 * 1024 ** 3)) {
+    notice('未添加附件，单个文件不能超过 5 GB', true);
+    return;
+  }
+  draft.error = '';
+  const log = $('messages');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+  for (const file of files) {
     const preview = mediaType(file).startsWith('image/') && file.size <= 64 * 1024 * 1024 ? URL.createObjectURL(file) : '';
     draft.files.push({ file, preview });
   }
   updateComposer(selected);
+  if (atBottom) log.scrollTop = log.scrollHeight;
 });
 
 document.addEventListener('keydown', event => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
     event.preventDefault();
+    if (page !== 'chat') changePage('chat', null);
     $('search').focus();
     $('search').select();
   }
@@ -990,10 +1070,11 @@ window.addEventListener('dragleave', event => {
 window.addEventListener('drop', event => {
   event.preventDefault();
   workspace.classList.remove('dragging');
-  if (canDrop(event)) void act(() => api.dropFiles(findDevice(selected).id, [...event.dataTransfer.files]));
+  if (api?.dropFiles && canDrop(event)) void act(() => api.dropFiles(findDevice(selected).id, [...event.dataTransfer.files]));
 });
 
 if (api) {
+  launch.play();
   api.onNotice(message => notice(message, true));
   api.onState((value, alerts = []) => {
     state = value;
@@ -1001,6 +1082,7 @@ if (api) {
     if (alerts.length) showIncoming(alerts);
   });
   api.get().then(value => { state = value; render(); }).catch(error => {
+    launch.finish();
     update(workspace, `${head('无法启动', safe(error.message))}<div class="thread-empty"><span>${icon('alert')}</span><p>请重新打开星联。</p></div>`);
   });
 } else {

@@ -47,12 +47,18 @@ pub fn locate(item: &Value) -> Result<&Path> {
     Ok(path)
 }
 
+// Older items can still be revealed. A fresh stat cannot establish ownership for deletion.
+fn cleanup_path(item: &Value) -> Option<&Path> {
+    item["savedVersion"]["modified"].as_u64()?;
+    saved_path(item)
+}
+
 pub fn list(app: &App) -> Value {
     let threads = app.state.lock().unwrap().data["threads"].clone();
     let mut entries = HashMap::<PathBuf, Value>::new();
     for (peer, rows) in threads.as_object().into_iter().flatten() {
         for item in rows.as_array().into_iter().flatten() {
-            let Some(path) = saved_path(item) else {
+            let Some(path) = cleanup_path(item) else {
                 continue;
             };
             let Ok((meta, current)) = inspect(item, path) else {
@@ -84,7 +90,7 @@ pub fn clear(app: &App, selected: &[Value]) -> Result<Value> {
         let Ok(item) = service::row(&mut state.data, peer, id) else {
             continue;
         };
-        let Some(path) = saved_path(item) else {
+        let Some(path) = cleanup_path(item) else {
             continue;
         };
         let Ok((meta, current)) = inspect(item, path) else {

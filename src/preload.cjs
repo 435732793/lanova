@@ -6,23 +6,38 @@ async function invoke(channel, ...args) {
   return result.value;
 }
 
-async function sendClipboard(id, text, files) {
+async function sendClipboard(id, text, files, progress) {
+  if (files.some(file => file.size > 5 * 1024 ** 3)) throw new Error('单个文件不能超过 5 GB');
   const sources = [];
-  let bytes = 0;
-  for (const file of files) {
-    const path = webUtils.getPathForFile(file);
-    if (path) {
-      sources.push({ path });
-      continue;
+  const chunkSize = 2 * 1024 ** 2;
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  let written = 0;
+  try {
+    for (const file of files) {
+      const path = webUtils.getPathForFile(file);
+      if (path) {
+        sources.push({ path });
+        written += file.size;
+        continue;
+      }
+      const upload = await invoke('begin-clipboard', file.name, file.size);
+      sources.push({ upload });
+      for (let offset = 0; offset < file.size; offset += chunkSize) {
+        const chunk = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer());
+        await invoke('clipboard-chunk', upload, offset, chunk);
+        written += chunk.byteLength;
+        progress?.(written / total);
+      }
     }
-    bytes += file.size;
-    if (bytes > 64 * 1024 * 1024) throw new Error('剪贴板附件超过 64 MB，请先保存为文件再发送。');
-    sources.push({ name: file.name, data: new Uint8Array(await file.arrayBuffer()) });
+    return await invoke('send-clipboard', id, text, sources);
+  } catch (error) {
+    await invoke('abort-clipboard', sources.map(file => file.upload).filter(Boolean)).catch(() => {});
+    throw error;
   }
-  return invoke('send-clipboard', id, text, sources);
 }
 
 contextBridge.exposeInMainWorld('xinglian', {
+  systemInfo: () => invoke('system-info'), copySupport: value => invoke('copy-support', value),
   get: () => invoke('get'), refresh: () => invoke('refresh'), add: address => invoke('add', address),
   topology: id => invoke('topology', id),
   view: id => invoke('view', id), send: (id, text) => invoke('send', id, text),

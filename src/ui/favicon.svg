@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="#9f5819">
+  <style>@media(prefers-color-scheme:dark){svg{fill:#ffd39b}}</style>
+  <path d="M1 15C9 12 12 10 15 2Q16 0 17 2L19.5 8 29 4Q31 3.5 29.5 5L7 19Q5.5 20 4 19L1 17Q-1 16 1 15Z"/>
+  <path transform="rotate(180 16 16)" d="M1 15C9 12 12 10 15 2Q16 0 17 2L19.5 8 29 4Q31 3.5 29.5 5L7 19Q5.5 20 4 19L1 17Q-1 16 1 15Z"/>
+</svg>

@@ -63,9 +63,10 @@ function remindIncoming({ peerId, item }) {
 function makeWindow() {
   mainWindow = new BrowserWindow({
     width: 1220, height: 800, minWidth: 820, minHeight: 620,
-    title: '星联', backgroundColor: '#f8faf9', show: false,
+    title: '星联', backgroundColor: '#080c11', show: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
-    titleBarOverlay: process.platform === 'win32' ? { color: '#ffffff', symbolColor: '#33443f', height: 44 } : false,
+    trafficLightPosition: process.platform === 'darwin' ? { x: 19, y: 27 } : undefined,
+    titleBarOverlay: process.platform === 'win32' ? { color: '#080c11', symbolColor: '#e5e8ee', height: 66 } : false,
     icon: appIcon,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, autoplayPolicy: 'no-user-gesture-required' },
   });
@@ -97,6 +98,8 @@ function handle(name, action) {
 
 function installHandlers() {
   handle('get', snapshot);
+  handle('system-info', () => require('./system.cjs').systemInfo(app));
+  handle('copy-support', value => clipboard.writeText(value));
   handle('refresh', () => { void service.refresh(true); });
   handle('add', address => service.add(address));
   handle('topology', id => service.topology(id));
@@ -106,6 +109,9 @@ function installHandlers() {
     scheduleUpdate();
   });
   handle('send', (id, text) => service.sendText(id, text));
+  handle('begin-clipboard', (name, size) => service.beginClipboard(name, size));
+  handle('clipboard-chunk', (id, offset, data) => service.writeClipboard(id, offset, data));
+  handle('abort-clipboard', ids => service.abortClipboard(ids));
   handle('send-clipboard', (id, text, files) => service.sendClipboard(id, text, files));
   handle('choose-files', async id => {
     const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'], title: '选择要发送的文件' });
@@ -159,7 +165,10 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     if (!app.isPackaged) app.dock?.setIcon(appIcon);
     Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([
-      { label: '星联', submenu: [{ label: '关于星联', role: 'about' }, { type: 'separator' }, { label: '退出星联', role: 'quit' }] },
+      { label: '星联', submenu: [{ label: '关于星联', click: async () => {
+        const opened = await mainWindow?.webContents.executeJavaScript('Boolean(window.openAbout?.())').catch(() => false);
+        if (!opened) app.showAboutPanel();
+      } }, { type: 'separator' }, { label: '退出星联', role: 'quit' }] },
       { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
       { label: '窗口', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }] },
     ]) : null);

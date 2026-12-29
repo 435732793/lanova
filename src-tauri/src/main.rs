@@ -4,6 +4,7 @@ mod discovery;
 mod net;
 mod received;
 mod service;
+mod system;
 use anyhow::{bail, ensure, Context, Result};
 use net::{Tls, PORT};
 use serde_json::{json, Value};
@@ -55,6 +56,7 @@ struct App {
     port: u16,
     state: Mutex<State>,
     window: Option<tauri::AppHandle>,
+    uploads: Mutex<HashMap<Uuid, commands::Upload>>,
     dirty: std::sync::atomic::AtomicBool,
     discovery: Mutex<Option<Arc<std::net::UdpSocket>>>,
 }
@@ -74,6 +76,14 @@ impl App {
         }
         let lock = fs::File::create(dir.join("session.lock"))?;
         fs2::FileExt::try_lock_exclusive(&lock).context("星联已在运行")?;
+        // The session lock guarantees no live process owns leftover partial uploads.
+        if let Ok(entries) = fs::read_dir(dir.join("clipboard-files")) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with(".upload-") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
         let file = dir.join("state.json");
         let importing = !file.try_exists()? && legacy.join("identity.json").try_exists()?;
         if importing {
@@ -128,6 +138,7 @@ impl App {
             tls,
             port,
             window,
+            uploads: Mutex::new(HashMap::new()),
             dirty: true.into(),
             discovery: Mutex::new(None),
             state: Mutex::new(State {
@@ -225,7 +236,10 @@ async fn invoke(
     .map_err(|e| e.to_string())?
 }
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(system::menu).on_menu_event(system::show_about);
+    builder
         .setup(|handle| {
             let paths = handle.path();
             let listener = std::net::TcpListener::bind(("0.0.0.0", PORT)).or_else(|e| {
@@ -272,7 +286,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![invoke])
+        .invoke_handler(tauri::generate_handler![invoke, commands::clipboard_chunk])
         .run(tauri::generate_context!())
         .expect("星联启动失败");
 }
@@ -337,6 +351,20 @@ mod tests {
         assert_eq!(list[0]["name"], "测试 (1).bin");
         assert_eq!(list[0]["size"], bytes.len());
         let original = app.item(&peer, id)?;
+        app.edit(|d| {
+            d["threads"][&peer][3]["savedVersion"] = Value::Null;
+            Ok(())
+        })?;
+        assert_eq!(received::list(&app), json!([]));
+        assert_eq!(
+            received::clear(&app, list.as_array().unwrap())?["removed"],
+            0
+        );
+        assert_eq!(fs::read(&received_path)?, bytes);
+        app.edit(|d| {
+            d["threads"][&peer][3] = original.clone();
+            Ok(())
+        })?;
         assert_eq!(received::locate(&original)?, received_path);
         assert_eq!(commands::run(&app, "clearReceived", &[list])?["removed"], 1);
         assert!(!received_path.exists());

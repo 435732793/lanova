@@ -5,36 +5,78 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>星联</title>
-  <link rel="icon" type="image/png" href="../../assets/icon.png">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="font.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="launch.css">
+  <script defer src="launch.js"></script>
+  <script defer src="about.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
-  <header class="titlebar" id="titlebar">
-    <div class="wordmark">星联<span></span><small>Connect Locally. Share Freely.</small></div>
-    <div class="title-end" id="title-end"></div>
-  </header>
-  <div class="layout">
-    <nav class="rail" aria-label="主导航">
-      <button class="brand-button" data-action="home" title="返回首页" aria-label="星联首页"><img src="../../assets/icon.png" alt="" width="44" height="44"></button>
-      <div class="rail-line"></div>
+  <button type="button" id="launch" hidden aria-label="跳过启动动画">
+    <span class="launch-scene" aria-hidden="true"><canvas></canvas></span>
+    <span class="launch-mark" aria-hidden="true"><canvas width="320" height="320"></canvas><canvas width="320" height="320"></canvas></span>
+    <span class="launch-title" aria-hidden="true"><strong>星联</strong><span>LANOVA</span></span>
+    <span class="launch-skip" aria-hidden="true">跳过 <kbd>Esc</kbd></span>
+  </button>
+  <header class="mast" data-tauri-drag-region="deep">
+    <a href="#workspace" class="brand" data-action="home" aria-label="星联首页">
+      <img src="mark.svg" alt="" width="36" height="36"><span>星联</span><small>Lanova</small>
+    </a>
+    <nav class="nav" aria-label="主导航">
       <button class="nav-button" data-nav="home" data-action="home" aria-label="局域网概览"><i data-icon="scan"></i><span>概览</span></button>
-      <button class="nav-button" data-nav="chat" data-action="chat" aria-label="消息"><i data-icon="chat"></i><span>消息</span></button>
+      <button class="nav-button" data-nav="chat" data-action="chat" aria-label="消息"><i data-icon="chat"></i><span>消息</span><b id="chat-badge" hidden></b></button>
       <button class="nav-button" data-nav="transfers" data-action="transfers" aria-label="传输"><i data-icon="transfer"></i><span>传输</span></button>
       <button class="nav-button" data-nav="topology" data-action="topology" aria-label="网络拓扑"><i data-icon="network"></i><span>拓扑</span></button>
-      <button class="nav-button gear" data-nav="settings" data-action="settings" aria-label="设置"><i data-icon="settings"></i><span>设置</span></button>
     </nav>
-    <aside class="sidebar" aria-label="局域网设备">
-      <div class="side-head">
-        <div class="side-title"><h1>局域网设备</h1><button class="icon-button add-button" data-action="add" title="通过 IP 添加设备" aria-label="通过 IP 添加设备"><i data-icon="plus"></i></button></div>
-        <label class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="搜索设备" aria-label="搜索设备" autocomplete="off"><kbd>Ctrl K</kbd></label>
+    <button class="self-card" id="self" data-nav="settings" data-action="settings" title="设备设置" aria-label="设置"></button>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="局域网设备" hidden>
+      <div class="side-title">
+        <h1>设备</h1>
+        <button class="icon-button" id="discover" data-action="refresh" title="刷新设备" aria-label="刷新设备"><i data-icon="refresh"></i></button>
+        <button class="icon-button add-button" data-action="add" title="通过 IP 添加设备" aria-label="通过 IP 添加设备"><i data-icon="plus"></i></button>
       </div>
+      <label class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="搜索设备或 IP" aria-label="搜索设备" autocomplete="off"><kbd>Ctrl K</kbd></label>
       <div id="peers" class="peers"></div>
-      <button class="self-card" id="self" data-action="settings" title="设备设置"></button>
     </aside>
-    <main class="workspace" id="workspace" aria-label="工作区"></main>
+    <main class="workspace" id="workspace" aria-label="工作区"><p class="starting" role="status">正在载入星联…</p></main>
   </div>
   <div class="toast-stack" id="toasts" role="status" aria-live="polite"></div>
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <button type="button" class="about-close icon-button" aria-label="关闭" title="关闭"><i data-icon="close"></i></button>
+    <section id="about-page">
+      <header><img src="mark.svg" width="42" height="42" alt=""><div><h2 id="about-title">关于星联</h2><p id="about-version">正在读取…</p></div></header>
+      <dl>
+        <dt>操作系统</dt><dd id="about-os"></dd>
+        <dt>进程架构</dt><dd id="about-arch"></dd>
+        <dt>安装位置</dt><dd id="about-path"></dd>
+        <dt>许可</dt><dd>MIT 许可证</dd>
+        <dt>更新状态</dt><dd>更新服务未配置</dd>
+      </dl>
+      <footer><button class="button primary" id="system-open">系统信息</button>
+        <button class="button secondary" id="update-check">检查更新</button>
+        <button class="button secondary" id="support-copy" disabled>复制支持信息</button></footer>
+      <p id="about-status" role="status"></p>
+    </section>
+    <section id="system-page" hidden>
+      <header><button class="button secondary small" id="about-back">返回</button><h2 id="system-title">系统信息</h2></header>
+      <dl>
+        <dt>机型</dt><dd id="system-model"></dd>
+        <dt>操作系统</dt><dd id="system-os"></dd>
+        <dt>内存</dt><dd id="system-memory"></dd>
+        <dt>处理器</dt><dd id="system-cpu"></dd>
+        <dt>在线逻辑核心</dt><dd id="system-cores"></dd>
+        <dt>系统构建号</dt><dd id="system-build"></dd>
+        <dt>硬件架构</dt><dd id="system-arch"></dd>
+        <dt>进程架构</dt><dd id="process-arch"></dd>
+        <dt>系统盘</dt><dd><span id="system-disk"></span><progress id="disk-usage" max="100" aria-label="系统盘已用比例" hidden></progress></dd>
+      </dl>
+      <footer><p id="system-stamp" role="status"></p><button class="button primary" id="system-refresh">刷新</button></footer>
+    </section>
+  </dialog>
   <dialog id="media-dialog" aria-labelledby="media-name">
     <header><strong id="media-name"></strong><small id="media-size"></small>
       <button type="button" class="icon-button" data-action="close-preview" aria-label="关闭预览" autofocus><i data-icon="close"></i></button>

@@ -1,0 +1,8 @@
+/* Keep OFL.txt with this file. */
+@font-face {
+  font-family: "Figtree";
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("figtree.woff2") format("woff2");
+}

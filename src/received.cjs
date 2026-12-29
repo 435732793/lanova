@@ -35,6 +35,7 @@ function list(threads) {
   const entries = new Map();
   for (const [peerId, rows] of Object.entries(threads)) {
     for (const item of rows) {
+      if (!item.savedVersion) continue;
       const file = savedPath(item);
       if (!file) continue;
       try {
@@ -57,6 +58,7 @@ function clear(service, selected) {
   for (const entry of selected) {
     if (typeof entry?.peerId !== 'string' || !Object.hasOwn(service.data.threads, entry.peerId)) continue;
     const item = service.find(entry.peerId, entry.id);
+    if (!item?.savedVersion) continue;
     const file = savedPath(item);
     if (!file) continue;
     try {

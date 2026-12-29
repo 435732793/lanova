@@ -1,0 +1,111 @@
+/* The launch scene and the live overview share the same sunrise. */
+.starting { margin: auto; color: var(--muted); }
+#launch {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  cursor: default;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.launch-scene, .launch-scene canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.launch-scene { background: #020508; }
+.launch-scene::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('nebula.webp') center/cover no-repeat;
+  opacity: var(--sky, 0);
+}
+.launch-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 160px;
+  height: 160px;
+  transform-origin: 0 0;
+  opacity: 0;
+}
+/* Split the original vector along its open diagonal, with no duplicate paths. */
+.launch-mark canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  clip-path: polygon(0 0, 100% 0, 100% 19%, 0 81%);
+  transform: translate(calc(-1 * var(--split)), calc(.62 * var(--split)));
+}
+.launch-mark canvas + canvas {
+  clip-path: polygon(0 81%, 100% 19%, 100% 100%, 0 100%);
+  transform: translate(var(--split), calc(-.62 * var(--split)));
+}
+.launch-title {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  opacity: 0;
+  color: #fff2dc;
+  line-height: 1.25;
+  text-shadow: 0 3px 18px #000;
+}
+.launch-title strong { font-size: clamp(27px, 4.2vmin, 52px); font-weight: 550; letter-spacing: .32em; padding-left: .32em; }
+.launch-title span { font-size: clamp(11px, 1.55vmin, 18px); font-weight: 520; letter-spacing: .55em; padding-left: .55em; color: var(--accent); }
+.launch-skip {
+  position: absolute;
+  bottom: 22px;
+  right: 26px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #c3cbd3;
+  font-size: 12px;
+  opacity: 0;
+}
+.launch-skip kbd { border-color: #ffffff4a; }
+#launch:focus-visible { outline-offset: -3px; }
+#launch:focus-visible .launch-skip { color: var(--accent); }
+
+/* Scope the reveal to the page, so fresh discovery snapshots join in place. */
+.launching .mast,
+.launching .hero-info,
+.launching .hero-stats,
+.launching .overview-panels {
+  --enter: clamp(0, calc((var(--arrival, 0) - var(--delay, 0)) * 2), 1);
+  opacity: var(--enter);
+  transform: translateY(calc((1 - var(--enter)) * 15px));
+}
+.launching .mast { transform: none; }
+.launching .brand img { visibility: hidden; }
+.launching .brand span, .launching .brand small {
+  opacity: clamp(0, calc((var(--arrival, 0) - .43) * 3.5), 1);
+}
+.launching .hero-info { --delay: .08; }
+.launching .hero-stats { --delay: .24; }
+.launching .overview-panels { --delay: .4; }
+.launching .constellation path:not(.signal) {
+  vector-effect: none;
+  stroke-width: .2;
+  stroke-dasharray: 100;
+  stroke-dashoffset: max(0, calc(100 - var(--arrival, 0) * 155));
+}
+.launching .signal { visibility: hidden; animation: none; }
+.launching .satellite {
+  --enter: clamp(0, calc((var(--arrival, 0) - var(--delay)) * 3.6), 1);
+  opacity: var(--enter);
+  transform: translate(-50%, -23px) scale(calc(.75 + var(--enter) * .25));
+}
+.launching .slot-0 { --delay: .43; }
+.launching .slot-1 { --delay: .54; }
+.launching .slot-2 { --delay: .65; }

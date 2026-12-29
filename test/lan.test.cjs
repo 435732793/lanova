@@ -206,3 +206,45 @@ test('clipboard images survive a restart and copied originals remain untouched',
   await receiver.decline(sender.id, copied.id);
   assert.equal(await fs.readFile(original, 'utf8'), '原件保留');
 });
+
+test('clipboard chunks round-trip above 64 MB and file limits include exactly 5 GB', async t => {
+  const directory = await root();
+  const options = { host: '127.0.0.1', discovery: false };
+  const sender = await makePeer(directory, 'sender', options);
+  const receiver = await makePeer(directory, 'receiver', options);
+  t.after(async () => {
+    await Promise.all([sender.stop(), receiver.stop()]);
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  await sender.add(`127.0.0.1:${receiver.port}`);
+  const limit = 5 * 1024 ** 3;
+  await assert.rejects(sender.beginClipboard('bad', limit + 1), /5 GB/);
+  const cancelled = await sender.beginClipboard('cancel', limit);
+  await assert.rejects(sender.writeClipboard(cancelled, 1, Buffer.from('x')), /位置/);
+  await assert.rejects(sender.queueClipboard(receiver.id, '', [{ upload: cancelled }]), /不完整/);
+  await sender.abortClipboard([cancelled]);
+  assert.deepEqual(await fs.readdir(sender.clipboardDir), []);
+
+  const size = Math.round(68.4 * 1024 ** 2);
+  const upload = await sender.beginClipboard('测试.dmg', size);
+  const chunk = randomBytes(2 * 1024 ** 2);
+  for (let offset = 0; offset < size; offset += chunk.length) {
+    await sender.writeClipboard(upload, offset, chunk.subarray(0, size - offset));
+  }
+  const items = await sender.queueClipboard(receiver.id, '', [{ upload }]);
+  await sender.deliverClipboard(receiver.id, items);
+  await receiver.accept(sender.id, upload);
+  const saved = receiver.find(sender.id, upload);
+  assert.equal(saved.status, 'complete', saved.error);
+  const handle = await fs.open(saved.savedPath);
+  try {
+    assert.equal((await handle.stat()).size, size);
+    const buffer = Buffer.alloc(chunk.length);
+    for (let offset = 0; offset < size; offset += chunk.length) {
+      const length = Math.min(chunk.length, size - offset);
+      assert.equal((await handle.read(buffer, 0, length, offset)).bytesRead, length);
+      assert.ok(buffer.subarray(0, length).equals(chunk.subarray(0, length)));
+    }
+  } finally { await handle.close(); }
+  assert.deepEqual(await fs.readdir(sender.clipboardDir), []);
+});

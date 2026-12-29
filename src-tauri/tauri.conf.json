@@ -8,16 +8,27 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{"title":"星联","width":1220,"height":800,"minWidth":820,"minHeight":620}],
+    "windows": [{"title":"星联","width":1220,"height":800,"minWidth":820,"minHeight":620,
+      "theme":"Dark","backgroundColor":"#080e14","titleBarStyle":"Overlay","hiddenTitle":true,
+      "trafficLightPosition":{"x":19,"y":27}}],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; media-src 'self' blob:; img-src 'self' data: blob:; form-action 'none'; base-uri 'none'",
-      "capabilities": [{"identifier":"main","windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}]
+      "capabilities": [{"identifier":"main","windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten","core:window:allow-start-dragging","core:window:allow-internal-toggle-maximize"]}]
     }
   },
   "bundle": {
     "active": true,
     "icon": ["../assets/icon.png","../assets/icon.icns","../assets/icon.ico"],
     "macOS": {"minimumSystemVersion":"12.0"},
-    "windows": {"nsis":{"languages":["SimpChinese","English"]}}
+    "windows": {
+      "allowDowngrades": false,
+      "nsis": {
+        "template": "installer.nsi",
+        "languages": ["SimpChinese", "English"],
+        "headerImage": "../assets/windows-installer-header.bmp",
+        "sidebarImage": "../assets/windows-installer-sidebar.bmp",
+        "installerIcon": "../assets/icon.ico"
+      }
+    }
   }
 }

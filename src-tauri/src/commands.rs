@@ -4,18 +4,84 @@ use rfd::FileDialog;
 fn file_item(path: &Path, id: Uuid, label: &str) -> Result<Value> {
     let meta = fs::metadata(path)?;
     ensure!(meta.is_file(), "仅支持发送文件");
+    service::check_size(meta.len())?;
     Ok(
         json!({"id":id.to_string(),"at":now(),"direction":"out","type":"file","name":service::filename(label),"size":meta.len(),"source":path,"sourceTime":service::modified(&meta)?}),
     )
 }
-fn stage(app: &App, data: &[u8], name: &str) -> Result<Value> {
-    let folder = app.dir.join("clipboard-files");
-    fs::create_dir_all(&folder)?;
-    let id = Uuid::new_v4();
-    let path = folder.join(id.to_string());
-    fs::File::create_new(&path)?.write_all(data)?;
-    file_item(&path, id, name)
+pub struct Upload {
+    file: tempfile::NamedTempFile,
+    name: String,
+    size: u64,
+    written: u64,
 }
+
+impl Upload {
+    fn new(dir: &Path, name: &str, size: u64) -> Result<Self> {
+        service::check_size(size)?;
+        let folder = dir.join("clipboard-files");
+        fs::create_dir_all(&folder)?;
+        let file = tempfile::Builder::new()
+            .prefix(".upload-")
+            .tempfile_in(folder)?;
+        Ok(Self {
+            file,
+            name: name.to_owned(),
+            size,
+            written: 0,
+        })
+    }
+
+    fn write(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            offset == self.written && bytes.len() as u64 <= self.size - self.written,
+            "附件分块位置或大小无效"
+        );
+        self.file.write_all(bytes)?;
+        self.written += bytes.len() as u64;
+        Ok(())
+    }
+
+    fn finish(self, id: Uuid) -> Result<(Value, tempfile::TempPath)> {
+        ensure!(self.written == self.size, "附件读取不完整");
+        let path = self.file.into_temp_path();
+        let dest = path.with_file_name(id.to_string());
+        path.persist_noclobber(&dest)?;
+        let path = tempfile::TempPath::try_from_path(dest)?;
+        Ok((file_item(&path, id, &self.name)?, path))
+    }
+}
+
+#[tauri::command]
+pub async fn clipboard_chunk(
+    app: tauri::State<'_, Arc<App>>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let header = |key: &str| {
+        request
+            .headers()
+            .get(key)
+            .and_then(|v| v.to_str().ok())
+            .ok_or("附件参数无效")
+    };
+    let id = Uuid::parse_str(header("x-upload")?).map_err(|_| "附件编号无效")?;
+    let offset = header("x-offset")?
+        .parse::<u64>()
+        .map_err(|_| "附件位置无效")?;
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("附件数据无效".into());
+    };
+    if data.len() > 2 * 1024 * 1024 {
+        return Err("附件分块过大".into());
+    }
+    let mut uploads = app.uploads.lock().unwrap();
+    uploads
+        .get_mut(&id)
+        .ok_or("附件已失效")?
+        .write(offset, data)
+        .map_err(|e| e.to_string())
+}
+
 pub fn files(app: &App, id: &str, paths: Vec<PathBuf>) -> Result<()> {
     for path in paths {
         app.send(
@@ -35,6 +101,7 @@ pub fn run(app: &App, op: &str, args: &[Value]) -> Result<Value> {
     let text = |i| string(arg(i));
     match op {
         "get" => return Ok(app.snapshot()),
+        "systemInfo" => return Ok(system::info()),
         "view" => {
             let mut s = app.state.lock().unwrap();
             let ids: Vec<String> = arg(1)
@@ -96,33 +163,59 @@ pub fn run(app: &App, op: &str, args: &[Value]) -> Result<Value> {
                 files(app, text(0)?, paths)?;
             }
         }
+        "beginClipboard" => {
+            let upload = Upload::new(&app.dir, text(0)?, arg(1).as_u64().context("文件大小无效")?)?;
+            let id = Uuid::new_v4();
+            app.uploads.lock().unwrap().insert(id, upload);
+            return Ok(json!(id.to_string()));
+        }
+        "abortClipboard" => {
+            let mut uploads = app.uploads.lock().unwrap();
+            for value in arg(0).as_array().context("附件无效")? {
+                uploads.remove(&Uuid::parse_str(string(value)?)?);
+            }
+        }
         "sendClipboard" => {
             let peer = text(0)?;
             app.peer(peer)?;
             let message = text(1)?;
             let mut items = vec![];
-            let mut size = 0;
+
             if !message.trim().is_empty() {
                 if message.encode_utf16().count() > 4000
                     || message.replace('\r', "\n").split('\n').count() > 40
                 {
                     ensure!(message.len() <= 8388608, "长消息超过 8 MB");
-                    size = message.len();
-                    let mut item = stage(app, message.as_bytes(), "长消息.txt")?;
+                    let mut upload = Upload::new(&app.dir, "长消息.txt", message.len() as u64)?;
+                    upload.write(0, message.as_bytes())?;
+                    let (mut item, path) = upload.finish(Uuid::new_v4())?;
                     item["textAttachment"] = json!(true);
-                    items.push(item);
+                    items.push((item, Some(path)));
                 } else {
-                    items.push(json!({"id":Uuid::new_v4().to_string(),"type":"text","text":message,"at":now(),"direction":"out"}));
+                    items.push((json!({"id":Uuid::new_v4().to_string(),"type":"text","text":message,"at":now(),"direction":"out"}), None));
                 }
             }
             for part in arg(2).as_array().context("附件无效")? {
-                let bytes = STANDARD.decode(string(&part["data"])?)?;
-                size += bytes.len();
-                ensure!(size <= 67108864, "剪贴板附件超过 64 MB");
-                items.push(stage(app, &bytes, string(&part["name"])?)?);
+                let id = Uuid::parse_str(string(part)?)?;
+                let upload = app
+                    .uploads
+                    .lock()
+                    .unwrap()
+                    .remove(&id)
+                    .context("附件已失效")?;
+                let (item, path) = upload.finish(id)?;
+                items.push((item, Some(path)));
             }
-            for item in items {
-                app.send(peer, item, false)?;
+            for (item, path) in items {
+                let id = string(&item["id"])?.to_owned();
+                let result = app.send(peer, item, false);
+                // Keep queued sources for retries, drop any that never reached the history.
+                if let Some(path) = path {
+                    if app.item(peer, &id).is_ok() && path.exists() {
+                        path.keep()?;
+                    }
+                }
+                result?;
             }
         }
         "accept" | "decline" => {
@@ -237,5 +330,40 @@ fn local_media_preview() -> Result<()> {
     assert_eq!(preview_chunk(&item, 0)?, "dGVzdA==");
     item["name"] = json!("doc.html");
     assert!(preview_chunk(&item, 0).is_err());
+    Ok(())
+}
+
+#[test]
+fn clipboard_limits_and_cleanup() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let max = 5_u64 * 1024 * 1024 * 1024;
+    assert!(Upload::new(dir.path(), "a", max + 1).is_err());
+    let boundary = tempfile::NamedTempFile::new_in(dir.path())?;
+    boundary.as_file().set_len(max)?;
+    assert_eq!(
+        file_item(boundary.path(), Uuid::new_v4(), "at limit")?["size"],
+        max
+    );
+    boundary.as_file().set_len(max + 1)?;
+    assert!(file_item(boundary.path(), Uuid::new_v4(), "too large").is_err());
+
+    let mut partial = Upload::new(dir.path(), "a", max)?;
+    assert!(partial.write(1, b"x").is_err());
+    partial.write(0, b"x")?;
+    assert!(partial.finish(Uuid::new_v4()).is_err());
+    assert_eq!(fs::read_dir(dir.path().join("clipboard-files"))?.count(), 0);
+
+    let mut upload = Upload::new(dir.path(), "test.dmg", 68 * 1024 * 1024 + 1)?;
+    let chunk = vec![5; 2 * 1024 * 1024];
+    for index in 0..34 {
+        upload.write(index * chunk.len() as u64, &chunk)?;
+    }
+    assert!(upload.write(upload.written, b"xx").is_err());
+    upload.write(upload.written, b"x")?;
+    let (item, path) = upload.finish(Uuid::new_v4())?;
+    assert_eq!(item["size"], 68 * 1024 * 1024 + 1);
+    assert_eq!(item["name"], "test.dmg");
+    drop(path);
+    assert_eq!(fs::read_dir(dir.path().join("clipboard-files"))?.count(), 0);
     Ok(())
 }
